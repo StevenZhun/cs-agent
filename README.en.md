@@ -58,12 +58,9 @@ Access tokens are short-lived. The server rotates refresh tokens, detects reuse,
 
 ## Requirements
 
-- Docker Desktop or Docker Engine with Docker Compose
-- [uv](https://docs.astral.sh/uv/) and CPython 3.11–3.13
-- Node.js and npm
-- OpenSSL
+Install Docker Desktop or Docker Engine with a Compose version that supports `include` and `--wait`. Run the commands below from the repository root. The first build needs access to the image, package, and model registries.
 
-Run the shell commands from the repository root. The first build downloads container images, Python and frontend dependencies, and the embedding model. Download time and disk use depend on network speed and local caches.
+The [backend build](Dockerfile) installs Python dependencies and downloads `Qwen/Qwen3-Embedding-0.6B`. The [web build](Dockerfile.web) installs frontend dependencies and compiles the workbench. Deployment and account creation require no local Python, uv, Node.js, or OpenSSL installation.
 
 ## Configuration
 
@@ -73,7 +70,9 @@ cp -n .env.example .env
 
 If you already have a `.env` file, compare it with the template and add missing settings. New deployments use the Compose project name `cs-agent-community`. For an existing deployment, check `docker compose ls` and keep its original `COMPOSE_PROJECT_NAME`. Changing it can start a separate instance with empty volumes.
 
-If you run multiple instances on the same machine, assign distinct host ports and update `DATABASE_URL`, `REDIS_URL`, and `MILVUS_URI` for the scripts that run on the host.
+If you run multiple instances on the same machine, assign distinct host ports. Containers use service names. Update the ports in `DATABASE_URL`, `REDIS_URL`, and `MILVUS_URI` only if you also run development scripts on the host.
+
+If the MinIO image in an existing `.env` cannot be pulled, check `MINIO_IMAGE` against the [environment template](.env.example). Back up existing data before upgrading.
 
 | Purpose | Settings |
 | --- | --- |
@@ -88,25 +87,25 @@ Git ignores `.env`. Keep real credentials out of version control. To use RAG, co
 
 ## Initialize and start
 
-```bash
-uv sync --frozen
-./scripts/runtime/start.sh
-```
-
-The [startup script](scripts/runtime/start.sh) starts the data services and runs the [bootstrap module](scripts/bootstrap_all.py) on the host. It applies database migrations, publishes the sample FAQs, intents, and procedures, and builds the Milvus indexes. It then compiles the frontend and uses Compose to build and start the backend. Nginx serves the compiled files using a local certificate.
-
-**Use the startup script for first-time setup.** On an existing installation, a failed version or index check can cause bootstrap to republish content and rebuild indexes. If a data service is unavailable, check its connection and volumes first. For routine restarts with unchanged code and configuration, use the commands below.
-
-- Open <https://localhost:8443>. Your browser will warn you about the local self-signed certificate.
-- <http://localhost:8080> redirects to HTTPS on port 8443. If you change the HTTPS port, open the configured HTTPS address directly.
+After configuring `.env`, run the following command on first use and after source changes. For routine starts, use `docker compose up -d`.
 
 ```bash
-# Stop the services and keep the data volumes.
-./scripts/runtime/stop.sh
-
-# Restart an initialized instance without rebuilding images.
-docker compose --env-file .env -f infra/docker/compose.yaml --profile app up -d --no-build --wait
+docker compose up -d --build --wait
 ```
+
+The [root Compose file](compose.yaml) loads the [service definitions](infra/docker/compose.yaml). Once the data services are ready, the one-time [bootstrap job](scripts/bootstrap_all.py) applies migrations. It publishes generic FAQs, policy answers, intents, and procedures and builds local embedding indexes only when PostgreSQL, Redis, and Milvus are empty. Migration records and built-in roles are exempt. The job reuses a complete installation.
+
+Application services start after bootstrap succeeds. Run `docker compose ps -a` to see 11 long-running services and `bootstrap` with status `Exited (0)`. Follow progress in another terminal with `docker compose logs -f bootstrap`.
+
+**If initialization fails**, check the logs, project name, and storage connections. Automatic import stops if existing data conflicts with release records, Redis pointers, or Milvus indexes. Back up the data and restore a consistent state before restarting. Avoid `down -v`, which removes named volumes.
+
+Open <https://localhost:8443> and follow the next section to set up accounts. On first start, Nginx generates a self-signed certificate in a named volume. Expect a browser warning. <http://localhost:8080> redirects to the configured `NGINX_HTTPS_PORT`.
+
+| Routine operation | Command |
+| --- | --- |
+| Start services or apply new runtime settings | `docker compose up -d` |
+| Stop services and keep their containers and data | `docker compose stop` |
+| Remove containers and networks but keep named volumes | `docker compose down` |
 
 ## Customer profiles and accounts
 
@@ -119,7 +118,7 @@ The [database migration](infra/db/migrations/versions/0002_business_core.py) and
 Use this fictional example only in an isolated development database. For a deployment, import customer profiles from your own business system.
 
 ```bash
-docker compose --env-file .env -f infra/docker/compose.yaml exec -T postgres \
+docker compose exec -T postgres \
   sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
 INSERT INTO business.customer
     (customer_id, display_name, contact_last4, service_level, status)
@@ -138,7 +137,7 @@ Choose **one** of the following methods for this profile.
 **Administrator setup.** To create the account in advance, run this command instead.
 
 ```bash
-.venv/bin/python -m scripts.bootstrap.create_identity \
+docker compose run --rm --no-deps bootstrap -m scripts.bootstrap.create_identity \
   --subject-id example_customer_user \
   --username example_customer \
   --role CUSTOMER \
@@ -148,7 +147,7 @@ Choose **one** of the following methods for this profile.
 ### 3. Create an agent and try a conversation
 
 ```bash
-.venv/bin/python -m scripts.bootstrap.create_identity \
+docker compose run --rm --no-deps bootstrap -m scripts.bootstrap.create_identity \
   --subject-id example_support_user \
   --username example_support \
   --role AGENT \
@@ -171,12 +170,14 @@ The default setup creates no customer records, logins, or domain knowledge base.
 
 ## Common checks
 
+The first two checks run in containers. The optional source checks require uv and Node.js on the host.
+
 ```bash
 # Check service status.
-docker compose --env-file .env -f infra/docker/compose.yaml --profile app ps
+docker compose ps -a
 
 # Check the database migration head.
-uv run alembic heads
+docker compose run --rm --no-deps bootstrap -m alembic heads
 
 # Check Python code.
 uv run ruff check services shared prompts scripts infra/db/migrations
@@ -197,6 +198,7 @@ assets/                 Architecture diagrams
 data/knowledge/         Sample FAQ phrasings
 frontend/workbench/     Vue customer and agent interfaces
 infra/db/               Alembic migrations
+compose.yaml            Compose entry point
 infra/docker/           Compose, Nginx, and local infrastructure
 prompts/                Model prompts
 scripts/bootstrap/      Content initialization

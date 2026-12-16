@@ -47,13 +47,9 @@ PostgreSQL 保存应用事实、发布内容、审核记录和 LangGraph checkpo
 
 ## 环境要求
 
-- Docker Desktop，或兼容的 Docker Engine 与 Compose；
-- [uv](https://docs.astral.sh/uv/)；
-- Node.js 与 npm；
-- OpenSSL；
-- CPython 3.11～3.13。
+安装 Docker Desktop，或 Docker Engine 和支持 `include`、`--wait` 的 Docker Compose。以下命令均在仓库根目录执行。首次构建需要访问镜像仓库、依赖源和模型仓库。
 
-首次构建会下载 Python 依赖、前端依赖、容器镜像和嵌入模型，耗时与磁盘占用取决于本机缓存和网络环境。
+[后端镜像](Dockerfile)自动安装 Python 依赖并下载 `Qwen/Qwen3-Embedding-0.6B`。[Web 镜像](Dockerfile.web)自动安装前端依赖并编译工作台。按下文部署和创建账号，宿主机只需 Docker，无需另装 Python、uv、Node.js 或 OpenSSL。
 
 ## 配置
 
@@ -61,7 +57,9 @@ PostgreSQL 保存应用事实、发布内容、审核记录和 LangGraph checkpo
 cp -n .env.example .env
 ```
 
-已有 `.env` 时对照模板补齐配置。新环境默认使用 Compose 项目名 `cs-agent-community`。已有环境请先用 `docker compose ls` 确认原项目名，沿用原来的 `COMPOSE_PROJECT_NAME`，避免误连到新建的空数据卷。同机运行多个实例还需分配独立的宿主机端口，并同步修改宿主机脚本使用的 `DATABASE_URL`、`REDIS_URL` 和 `MILVUS_URI`。
+已有 `.env` 时对照模板补齐配置。新环境默认使用 Compose 项目名 `cs-agent-community`。已有环境请先用 `docker compose ls` 确认原项目名，沿用原来的 `COMPOSE_PROJECT_NAME`，避免误连到新建的空数据卷。同机运行多个实例还需分配独立的宿主机端口。容器之间通过服务名通信。仅在宿主机直接运行开发脚本时，才需要同步修改 `DATABASE_URL`、`REDIS_URL` 和 `MILVUS_URI` 的端口。
+
+如果已有 `.env` 仍指向旧的 MinIO 镜像且无法拉取，请对照 [环境变量模板](.env.example) 核对 `MINIO_IMAGE`。升级已有实例前请先备份数据。
 
 启动前按用途配置以下字段。
 
@@ -78,29 +76,25 @@ cp -n .env.example .env
 
 ## 初始化与启动
 
-```bash
-uv sync --frozen
-./scripts/runtime/start.sh
-```
-
-[启动脚本](scripts/runtime/start.sh) 先启动数据服务，再在宿主机运行 [初始化入口](scripts/bootstrap_all.py)，完成数据库迁移、通用 FAQ、意图与 SOP 内容发布和 Milvus 建库。脚本随后编译前端，通过 Compose 构建并启动后端。Nginx 挂载编译产物和本地证书。
-
-该脚本适合首次部署。若已有数据，初始化脚本会核对活动版本与索引行数。检查失败时可能重新执行内容发布和索引构建。日常启停建议使用下方命令，遇到数据服务不可用时先检查连接和数据卷。
-
-访问地址：
-
-- HTTP：<http://localhost:8080>（跳转到 HTTPS）；
-- HTTPS：<https://localhost:8443>。
-
-本地使用自签名证书，浏览器首次访问会显示证书提示。若更改 HTTPS 端口，请直接访问实际的 HTTPS 地址。默认 HTTP 跳转指向 8443。
+配置好 `.env` 后执行以下命令。首次构建和源码更新后使用 `--build`，日常启动直接执行 `docker compose up -d`。
 
 ```bash
-# 停止本实例并保留数据卷
-./scripts/runtime/stop.sh
-
-# 已完成初始化、代码和配置未变时，直接启动现有服务
-docker compose --env-file .env -f infra/docker/compose.yaml --profile app up -d --no-build --wait
+docker compose up -d --build --wait
 ```
+
+[根目录入口](compose.yaml)加载[服务配置](infra/docker/compose.yaml)。数据服务就绪后，一次性容器 [bootstrap](scripts/bootstrap_all.py) 先执行数据库迁移。它只在 PostgreSQL 项目表、Redis 和 Milvus 均为空时导入通用 FAQ、策略答案、意图和 SOP，并使用本地嵌入模型构建索引。迁移写入的版本号和角色字典不影响空库判断。已有完整基线会直接复用。
+
+应用服务在初始化成功后启动。用 `docker compose ps -a` 查看状态，正常情况下有 11 个常驻服务，`bootstrap` 显示 `Exited (0)`。首次启动可在另一终端用 `docker compose logs -f bootstrap` 查看进度。
+
+**初始化失败时**，先检查日志、项目名和存储连接。已有数据但发布记录、Redis 活动指针或 Milvus 索引不一致时，自动导入会停止。请备份并恢复一致的数据，再重新启动。避免使用 `down -v` 清除数据卷。
+
+打开 <https://localhost:8443>，再按下一节准备客户资料和账号。Nginx 在首次启动时生成自签名证书并保存到命名卷，浏览器会提示证书不受信任。<http://localhost:8080> 自动跳转到 `NGINX_HTTPS_PORT` 指定的端口。
+
+| 日常操作 | 命令 |
+| --- | --- |
+| 启动或应用新的运行配置 | `docker compose up -d` |
+| 停止服务并保留容器和数据 | `docker compose stop` |
+| 移除容器和网络，保留命名数据卷 | `docker compose down` |
 
 ## 准备客户数据与账号
 
@@ -116,7 +110,7 @@ docker compose --env-file .env -f infra/docker/compose.yaml --profile app up -d 
 下面使用虚构名称和联系方式后四位。仅在独立的本地开发库执行，实际部署应通过自己的业务系统导入资料。
 
 ```bash
-docker compose --env-file .env -f infra/docker/compose.yaml exec -T postgres \
+docker compose exec -T postgres \
   sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
 INSERT INTO business.customer
     (customer_id, display_name, contact_last4, service_level, status)
@@ -133,7 +127,7 @@ SQL
 若由管理员预先创建客户账号，可改用以下命令。同一份客户资料只选择一种建号方式。
 
 ```bash
-.venv/bin/python -m scripts.bootstrap.create_identity \
+docker compose run --rm --no-deps bootstrap -m scripts.bootstrap.create_identity \
   --subject-id example_customer_user \
   --username example_customer \
   --role CUSTOMER \
@@ -143,7 +137,7 @@ SQL
 ### 3. 创建坐席并验证服务链路
 
 ```bash
-.venv/bin/python -m scripts.bootstrap.create_identity \
+docker compose run --rm --no-deps bootstrap -m scripts.bootstrap.create_identity \
   --subject-id example_support_user \
   --username example_support \
   --role AGENT \
@@ -168,12 +162,14 @@ SQL
 
 ## 常用检查
 
+前两项在容器中执行。最后两项供源码开发使用，分别需要本机安装 uv 和 Node.js。
+
 ```bash
 # 查看服务状态
-docker compose --env-file .env -f infra/docker/compose.yaml --profile app ps
+docker compose ps -a
 
 # 查看数据库迁移头
-uv run alembic heads
+docker compose run --rm --no-deps bootstrap -m alembic heads
 
 # 检查 Python 代码
 uv run ruff check services shared prompts scripts infra/db/migrations
@@ -194,6 +190,7 @@ assets/                 README 架构图
 data/knowledge/         通用 FAQ 语义问法
 frontend/workbench/     Vue 客户页与坐席工作台
 infra/db/               Alembic 数据库迁移
+compose.yaml            容器启动入口
 infra/docker/           本地容器、Nginx 与基础设施配置
 prompts/                各模型环节的集中提示词
 scripts/bootstrap/      空环境内容初始化实现
