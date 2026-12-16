@@ -13,7 +13,14 @@ docs
 tests
 evals
 output
-student-images-*.tar
-student-images-*.tar.zst
 AI*.html
 AI*.pdf
+.env
+.env.*
+**/.env
+**/.env.*
+**/.DS_Store
+**/.ruff_cache
+assets
+*.tar
+*.tar.zst

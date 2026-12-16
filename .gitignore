@@ -1,5 +1,7 @@
 .DS_Store
 .env
+.env.*
+!.env.example
 infra/docker/.env
 .venv/
 .uv-cache/
@@ -15,6 +17,7 @@ build/
 tmp/
 node_modules/
 /frontend/workbench/openapi.json
-/.env.student
-/student-images-*.tar
-/student-images-*.tar.zst
+/assets/architecture-layers.html
+/assets/runtime-topology.html
+*.tar
+*.tar.zst

@@ -4,6 +4,12 @@ CS Agent 是一个可适配多种业务领域的智能客服框架。客户消�
 
 仓库提供应用源码、数据库迁移、通用内容样例与本地容器编排，不附带真实客户数据、业务知识文档或生产账号。接入方可以在保持主链路不变的情况下替换客户数据适配器、已发布内容和模型供应商。
 
+## 首次使用
+
+- **阅读源码**可从[消息受理](services/bff/messages.py)、[运行图](services/ai_runtime/graph.py)和[派单服务](services/bff/dispatch.py)开始，无需安装依赖或构建镜像。
+- **本地运行**请先[准备环境](#环境要求)，再[初始化与启动](#初始化与启动)。启动后需要[准备客户资料和登录账号](#准备客户数据与账号)，系统没有通用的默认账号。
+- **接入自有业务**需要提供客户资料、业务接口和审核后的服务内容。默认 FAQ 可以用于验证问答链路，RAG 需要另行发布知识文档。
+
 ## 系统结构
 
 ![运行拓扑](assets/runtime-topology.svg)
@@ -14,7 +20,7 @@ CS Agent 是一个可适配多种业务领域的智能客服框架。客户消�
 | --- | --- | --- |
 | Workbench | 客户咨询页与坐席工作台 | [`frontend/workbench`](frontend/workbench) |
 | Nginx | TLS、静态资源与反向代理 | [`infra/docker/nginx`](infra/docker/nginx) |
-| BFF | 登录鉴权、对象授权、幂等受理、消息落库、SSE 与输出门 | [`services/bff`](services/bff) |
+| BFF | 登录鉴权、对象授权、幂等受理、消息落库、派单、人工接管、SSE 与输出门 | [`services/bff`](services/bff) |
 | AI Runtime | LangGraph 编排、上下文、意图路由、FAQ、SOP、RAG 与安全边界 | [`services/ai_runtime`](services/ai_runtime) |
 | Customer Data | 通用客户资料与服务记录适配器 | [`services/customer_data`](services/customer_data) |
 | Content | FAQ、意图、SOP 与 RAG 内容的审核、发布和活动版本管理 | [`services/content`](services/content) |
@@ -31,6 +37,11 @@ PostgreSQL 保存应用事实、发布内容、审核记录和 LangGraph checkpo
 - RAG 草稿只进入坐席审核面板，不会绕过输出门直接发送给客户。
 - 不确定、证据不足、内容冲突或受保护操作不会被包装成确定答案。
 - Jev 可作为旁路观察器与基线决策链对比，默认不决定真实业务路由。
+- 客户申请人工服务后进入派单队列；坐席容量、接单邀请、超时回收、释放与转派都有独立状态和审计记录。
+- 人工接管期间暂停 AI 自动回复；坐席可单独请求 Copilot 生成建议稿，建议稿不会自动发送给客户。
+- 会话结束时释放仍在占用的人工分配，并生成可编辑、可确认的结构化服务小结。
+- 客户注册由服务端匹配既有客户资料，核验成功后才激活账号；浏览器不能自行指定客户编号。
+- 访问令牌保持短期有效，刷新令牌采用轮换、吊销和复用检测，坐席退出时同步结束接待状态。
 
 ## 环境要求
 
@@ -45,17 +56,23 @@ PostgreSQL 保存应用事实、发布内容、审核记录和 LangGraph checkpo
 ## 配置
 
 ```bash
-cp .env.example .env
+cp -n .env.example .env
 ```
 
-至少应替换以下值：
+已有 `.env` 时对照模板补齐配置。新环境默认使用 Compose 项目名 `cs-agent-community`。已有环境请先用 `docker compose ls` 确认原项目名，沿用原来的 `COMPOSE_PROJECT_NAME`，避免误连到新建的空数据卷。同机运行多个实例还需分配独立的宿主机端口，并同步修改宿主机脚本使用的 `DATABASE_URL`、`REDIS_URL` 和 `MILVUS_URI`。
 
-- `BFF_JWT_SECRET`、`AI_RUNTIME_INTERNAL_TOKEN`；
-- `POSTGRES_PASSWORD`、`MINIO_ROOT_PASSWORD`；
-- `DATABASE_URL` 中对应的数据库密码；
-- `LLM_API_KEY`。
+启动前按用途配置以下字段。
+
+| 用途 | 配置 |
+| --- | --- |
+| 身份与内部调用 | 为 `BFF_JWT_SECRET` 和 `AI_RUNTIME_INTERNAL_TOKEN` 分别生成独立的随机密钥 |
+| 数据存储 | 设置 `POSTGRES_PASSWORD` 和 `MINIO_ROOT_PASSWORD`，并让 `DATABASE_URL` 中的密码与 PostgreSQL 一致 |
+| 语言模型 | 按供应商填写 `LLM_BASE_URL`、`LLM_MODEL` 和 `LLM_API_KEY`。规则或标准问命中并不代表模型调用已验证 |
+| 可选模型服务 | 使用云端精排时配置 `DASHSCOPE_API_KEY`。启用 Jev 候选意图对比时配置 `TYPESAFE_API_KEY` |
 
 `.env` 已被 Git 忽略，不应提交真实密钥。默认配置关闭 RAG；需要启用时，还需准备已审核知识内容、构建索引并配置相应的生成与精排服务。
+
+`BFF_JWT_TTL_SECONDS` 控制短期访问令牌有效期；`BFF_REFRESH_TTL_SECONDS` 和 `BFF_REFRESH_IDLE_SECONDS` 分别控制登录会话的最长存续时间与空闲时限。刷新令牌只在同一浏览器标签页的会话存储中保存，服务端数据库只保存不可逆摘要。
 
 ## 初始化与启动
 
@@ -64,17 +81,23 @@ uv sync --frozen
 ./scripts/runtime/start.sh
 ```
 
-启动入口依次完成基础设施启动、数据库迁移、通用 FAQ/意图/SOP 内容发布、Milvus 语义索引构建、前端构建和应用服务启动。
+[启动脚本](scripts/runtime/start.sh) 先启动数据服务，再在宿主机运行 [初始化入口](scripts/bootstrap_all.py)，完成数据库迁移、通用 FAQ、意图与 SOP 内容发布和 Milvus 建库。脚本随后编译前端，通过 Compose 构建并启动后端。Nginx 挂载编译产物和本地证书。
+
+该脚本适合首次部署。若已有数据，初始化脚本会核对活动版本与索引行数。检查失败时可能重新执行内容发布和索引构建。日常启停建议使用下方命令，遇到数据服务不可用时先检查连接和数据卷。
 
 访问地址：
 
 - HTTP：<http://localhost:8080>（跳转到 HTTPS）；
 - HTTPS：<https://localhost:8443>。
 
-本地使用自签名证书，浏览器首次访问会显示证书提示。停止服务：
+本地使用自签名证书，浏览器首次访问会显示证书提示。若更改 HTTPS 端口，请直接访问实际的 HTTPS 地址。默认 HTTP 跳转指向 8443。
 
 ```bash
+# 停止本实例并保留数据卷
 ./scripts/runtime/stop.sh
+
+# 已完成初始化、代码和配置未变时，直接启动现有服务
+docker compose --env-file .env -f infra/docker/compose.yaml --profile app up -d --no-build --wait
 ```
 
 ## 准备客户数据与账号
@@ -84,34 +107,52 @@ uv sync --frozen
 - [`infra/db/migrations/versions/0002_business_core.py`](infra/db/migrations/versions/0002_business_core.py)
 - [`services/customer_data/infrastructure/models.py`](services/customer_data/infrastructure/models.py)
 
-仓库不会自动写入客户记录和登录账号。建议按以下顺序准备：
+客户资料用于识别服务对象，登录账号用于验证访问者身份。客户自助注册只会绑定已有资料。新库没有客户资料时，直接在登录页注册会提示未匹配到客户。
 
-1. 执行数据库迁移；
-2. 写入客户资料与通用服务记录；
-3. 创建登录主体、角色及客户授权关系；
-4. 通过应用接口创建会话并发送消息。
+### 1. 准备一条本地客户资料
 
-客户身份示例：
+下面使用虚构名称和联系方式后四位。仅在独立的本地开发库执行，实际部署应通过自己的业务系统导入资料。
+
+```bash
+docker compose --env-file .env -f infra/docker/compose.yaml exec -T postgres \
+  sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+INSERT INTO business.customer
+    (customer_id, display_name, contact_last4, service_level, status)
+VALUES
+    ('example_person', '示例用户', '4821', 'STANDARD', 'ACTIVE')
+ON CONFLICT (customer_id) DO NOTHING;
+SQL
+```
+
+### 2. 创建客户登录账号
+
+在登录页选择注册，自行设置用户名和密码，填写名称“示例用户”和后四位“4821”。系统必须匹配到唯一、有效且未绑定的资料。按页面提示完成验证码核验后即可登录。本地模拟验证码仅供开发使用，正式部署需接入独立验证通道。
+
+若由管理员预先创建客户账号，可改用以下命令。同一份客户资料只选择一种建号方式。
 
 ```bash
 .venv/bin/python -m scripts.bootstrap.create_identity \
-  --subject-id <subject-id> \
-  --username <username> \
+  --subject-id example_customer_user \
+  --username example_customer \
   --role CUSTOMER \
-  --customer-id <existing-customer-id>
+  --customer-id example_person
 ```
 
-坐席身份示例：
+### 3. 创建坐席并验证服务链路
 
 ```bash
 .venv/bin/python -m scripts.bootstrap.create_identity \
-  --subject-id <subject-id> \
-  --username <username> \
+  --subject-id example_support_user \
+  --username example_support \
   --role AGENT \
-  --customer-id <assigned-customer-id>
+  --customer-id example_person
 ```
 
-命令会在终端交互读取密码。一个坐席可重复关联多个已存在的客户编号。
+命令在终端交互读取密码。传入多个 `--customer-id` 可授权同一坐席访问多个客户。重复使用同一主体编号会更新身份信息和密码。
+
+1. 在两个独立的浏览器会话中分别登录客户和坐席账号，在坐席页的“人工接待”中点击“开始接待”。
+2. 客户新建会话并提问“忘记登录密码怎么办？”，核对回复是否引导客户通过官方渠道重置密码。
+3. 客户申请人工服务，坐席接受邀请并发送消息。客户页应收到该条人工回复。若一直等待接入，先核对客户授权关系、坐席在线状态与剩余容量。
 
 ## 默认内容
 
@@ -141,6 +182,8 @@ npm --prefix frontend/workbench run build
 ```
 
 排查问题时应同时核对 BFF、AI Runtime、Customer Data、Quality、PostgreSQL、Redis 与 Milvus，不要只根据页面提示猜测根因。
+
+人工服务链路还应核对派单队列、当前分配和不可变历史事件。页面显示“等待接入”时，不等于派单失败；它可能表示当前没有可用坐席、接单邀请仍在等待确认，或上一份邀请已经超时并等待重派。
 
 ## 目录
 
