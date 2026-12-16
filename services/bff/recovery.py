@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from contextlib import suppress
 
 from services.bff.app import app
 
@@ -38,4 +39,5 @@ async def main() -> None:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    asyncio.run(main())
+    with suppress(KeyboardInterrupt):
+        asyncio.run(main())

@@ -210,6 +210,8 @@ services:
         condition: service_healthy
 
   bff-recovery:
+    # asyncio.run 收到 SIGINT 时取消主任务，让恢复进程释放数据库和缓存连接。
+    stop_signal: SIGINT
     restart: unless-stopped
     logging: *default-logging
     profiles: ["app"]
