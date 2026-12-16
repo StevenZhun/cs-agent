@@ -83,6 +83,34 @@ class AiRuntimeClient:
                 "AI Runtime result is unknown; inspect persisted graph state before retry"
             ) from error
 
+    async def execute_copilot(self, request: ExecuteGraphTurnRequest) -> ExecuteGraphTurnResponse:
+        """调用隔离的 AI 参考草稿接口，不触碰正式会话 checkpoint。"""
+
+        try:
+            async with httpx.AsyncClient(
+                base_url=self._base_url, timeout=self._execute_timeout_seconds
+            ) as client:
+                response = await client.post(
+                    "/internal/v1/copilot/draft",
+                    json=request.model_dump(mode="json"),
+                    headers={
+                        "X-Internal-Token": self._internal_token,
+                        "X-Request-ID": request.request_id,
+                        "X-Trace-ID": request.trace_id,
+                    },
+                )
+                if response.status_code in (401, 409):
+                    raise RuntimeExecutionRejected(
+                        "AI Runtime rejected the copilot draft request",
+                        status_code=response.status_code,
+                    )
+                response.raise_for_status()
+                return ExecuteGraphTurnResponse.model_validate(response.json())
+        except RuntimeExecutionRejected:
+            raise
+        except (httpx.HTTPError, ValueError, ValidationError) as error:
+            raise RuntimeExecutionUncertain("AI copilot draft execution failed") from error
+
     async def inspect_sop(
         self, conversation_id: str, thread_id: str
     ) -> GraphTerminalSnapshot | None:

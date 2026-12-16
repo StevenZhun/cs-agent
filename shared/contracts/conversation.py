@@ -148,16 +148,64 @@ class CustomerTurnResult(ContractModel):
     customer_message_id: str = Field(min_length=1)
     status: TurnStatus
     assistant_message: ConversationMessage | None = None
+    handled_by_agent: bool = False
     token_usage: TurnTokenUsage | None = None
 
     @model_validator(mode="after")
     def validate_completion(self) -> CustomerTurnResult:
-        """人工中断也有已保存的提示；仍在执行或失败时不能夹带未放行的回复。"""
+        """校验人工接管消息与普通图执行结果各自必需的完成信息。"""
+        if (
+            self.handled_by_agent
+            and self.status is TurnStatus.COMPLETED
+            and self.assistant_message is None
+        ):
+            return self
         if (self.status in {TurnStatus.COMPLETED, TurnStatus.INTERRUPTED}) != (
             self.assistant_message is not None
         ):
             raise ValueError("已完成或等待人工处理的轮次必须有一条已保存的助手消息")
         return self
+
+
+class AgentDirectMessageRequest(RawContractModel):
+    """人工坐席在接管期间向客户直接发送的回复。"""
+
+    content: str = Field(min_length=1, max_length=4000)
+
+    @model_validator(mode="after")
+    def validate_non_blank_content(self) -> AgentDirectMessageRequest:
+        if not self.content.strip():
+            raise ValueError("回复内容不能为空白")
+        if any(ord(character) < 32 and character not in "\n\r\t" for character in self.content):
+            raise ValueError("回复内容包含不支持的控制字符")
+        return self
+
+
+class AgentCopilotDraftRequest(RawContractModel):
+    """坐席按需生成静默参考草稿；未传 query 时使用最新客户消息。"""
+
+    query: str | None = Field(default=None, max_length=2000)
+
+
+class AgentCopilotDraftSource(ContractModel):
+    """AI 参考草稿附带的证据来源。"""
+
+    source_type: str = Field(min_length=1, max_length=32)
+    source_id: str | None = Field(default=None, max_length=128)
+    title: str | None = Field(default=None, max_length=240)
+    excerpt: str | None = Field(default=None, max_length=1200)
+
+
+class AgentCopilotDraftResponse(ContractModel):
+    """仅供坐席编辑参考的 AI 建议，不会自动发送给客户。"""
+
+    conversation_id: str = Field(min_length=1)
+    query: str = Field(min_length=1)
+    response_path: str = Field(min_length=1, max_length=32)
+    draft_text: str = Field(min_length=1, max_length=4000)
+    sources: tuple[AgentCopilotDraftSource, ...] = ()
+    note: str | None = Field(default=None, max_length=400)
+    generated_at: datetime
 
 
 class RealtimeEventType(StrEnum):
@@ -166,6 +214,10 @@ class RealtimeEventType(StrEnum):
     MESSAGE_CREATED = "MESSAGE_CREATED"
     CONVERSATION_UPDATED = "CONVERSATION_UPDATED"
     STATE_SNAPSHOT = "STATE_SNAPSHOT"
+    QUEUE_STATUS_CHANGED = "QUEUE_STATUS_CHANGED"
+    ASSIGNMENT_CREATED = "ASSIGNMENT_CREATED"
+    ASSIGNMENT_ACCEPTED = "ASSIGNMENT_ACCEPTED"
+    ASSIGNMENT_RELEASED = "ASSIGNMENT_RELEASED"
 
 
 class RealtimeEventEnvelope(ContractModel):

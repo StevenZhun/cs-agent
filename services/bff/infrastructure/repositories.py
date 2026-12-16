@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import hashlib
+import secrets
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from services.bff.errors import AppError
 from services.bff.infrastructure.events import append_event
 from services.bff.infrastructure.models import (
+    AuthRefreshSessionModel,
     ChatHistoryMessageModel,
     ConversationHiddenModel,
     ConversationModel,
@@ -67,7 +72,241 @@ class SqlAlchemyIdentityRepository:
                 password_hash=subject.password_hash,
                 status=subject.status,
                 roles=frozenset(Role(code) for code in role_codes),
+                failed_login_count=subject.failed_login_count,
+                locked_until=subject.locked_until,
             )
+
+    async def record_login_failure(
+        self,
+        subject_id: str,
+        *,
+        max_attempts: int = 5,
+        lock_duration: timedelta = timedelta(minutes=15),
+    ) -> None:
+        """累计密码错误次数，达到阈值后临时锁定账号。"""
+
+        now = datetime.now(UTC)
+        async with self._session_factory() as session, session.begin():
+            subject = await session.scalar(
+                select(SubjectModel)
+                .where(SubjectModel.subject_id == subject_id)
+                .with_for_update()
+            )
+            if subject is None:
+                return
+            subject.failed_login_count += 1
+            if subject.failed_login_count >= max_attempts:
+                subject.status = "LOCKED"
+                subject.locked_until = now + lock_duration
+            subject.updated_at = now
+
+    async def record_login_success(self, subject_id: str) -> None:
+        """登录成功后清零失败计数并恢复已到期的临时锁定。"""
+
+        now = datetime.now(UTC)
+        async with self._session_factory() as session, session.begin():
+            await session.execute(
+                update(SubjectModel)
+                .where(SubjectModel.subject_id == subject_id)
+                .values(
+                    status="ACTIVE",
+                    failed_login_count=0,
+                    locked_until=None,
+                    updated_at=now,
+                )
+            )
+
+
+class SqlAlchemyRefreshSessionRepository:
+    """仅保存刷新令牌摘要，并支持轮换、整族吊销和复用检测。"""
+
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        self._session_factory = session_factory
+
+    @staticmethod
+    def _hash_token(raw_token: str) -> str:
+        return hashlib.sha256(raw_token.encode()).hexdigest()
+
+    @staticmethod
+    def _generate_token() -> str:
+        return f"rt_{secrets.token_urlsafe(36)}"
+
+    async def issue(
+        self,
+        subject_id: str,
+        *,
+        absolute_ttl: timedelta,
+    ) -> tuple[str, int]:
+        now = datetime.now(UTC)
+        expires_at = now + absolute_ttl
+        raw_token = self._generate_token()
+        async with self._session_factory() as session, session.begin():
+            session.add(
+                AuthRefreshSessionModel(
+                    session_id=f"rsess_{uuid4().hex}",
+                    family_id=f"rfam_{uuid4().hex}",
+                    subject_id=subject_id,
+                    token_hash=self._hash_token(raw_token),
+                    created_at=now,
+                    last_used_at=now,
+                    expires_at=expires_at,
+                )
+            )
+        return raw_token, max(1, int((expires_at - now).total_seconds()))
+
+    async def rotate(
+        self,
+        raw_token: str,
+        *,
+        idle_ttl: timedelta,
+    ) -> tuple[str, int, StoredIdentity]:
+        """一次性轮换刷新令牌；重复使用旧令牌时吊销整个令牌家族。"""
+
+        now = datetime.now(UTC)
+        rejection: AppError | None = None
+        result: tuple[str, int, StoredIdentity] | None = None
+        async with self._session_factory() as session, session.begin():
+            record = await session.scalar(
+                select(AuthRefreshSessionModel)
+                .where(AuthRefreshSessionModel.token_hash == self._hash_token(raw_token))
+                .with_for_update()
+            )
+            if record is None:
+                rejection = AppError(
+                    code="AUTH_REFRESH_INVALID",
+                    message="登录凭证无效，请重新登录",
+                    status_code=401,
+                )
+            elif record.revoked_at is not None:
+                if record.revoked_reason == "ROTATED":
+                    await session.execute(
+                        update(AuthRefreshSessionModel)
+                        .where(
+                            AuthRefreshSessionModel.family_id == record.family_id,
+                            AuthRefreshSessionModel.revoked_at.is_(None),
+                        )
+                        .values(revoked_at=now, revoked_reason="TOKEN_REUSE_DETECTED")
+                    )
+                    rejection = AppError(
+                        code="AUTH_REFRESH_REUSED",
+                        message="检测到异常令牌复用，请重新登录",
+                        status_code=401,
+                    )
+                else:
+                    rejection = AppError(
+                        code="AUTH_REFRESH_REVOKED",
+                        message="登录会话已退出或失效，请重新登录",
+                        status_code=401,
+                    )
+            elif record.expires_at <= now or record.last_used_at + idle_ttl <= now:
+                record.revoked_at = now
+                record.revoked_reason = "EXPIRED"
+                rejection = AppError(
+                    code="AUTH_REFRESH_EXPIRED",
+                    message="登录会话已过期，请重新登录",
+                    status_code=401,
+                )
+            else:
+                subject = await session.get(SubjectModel, record.subject_id)
+                if subject is None or subject.status != "ACTIVE":
+                    await session.execute(
+                        update(AuthRefreshSessionModel)
+                        .where(
+                            AuthRefreshSessionModel.family_id == record.family_id,
+                            AuthRefreshSessionModel.revoked_at.is_(None),
+                        )
+                        .values(revoked_at=now, revoked_reason="ACCOUNT_DISABLED")
+                    )
+                    rejection = AppError(
+                        code="ACCOUNT_DISABLED",
+                        message="账号状态异常，请重新登录",
+                        status_code=401,
+                    )
+                else:
+                    roles = tuple(
+                        (
+                            await session.scalars(
+                                select(SubjectRoleModel.role_code).where(
+                                    SubjectRoleModel.subject_id == subject.subject_id
+                                )
+                            )
+                        ).all()
+                    )
+                    if not roles:
+                        rejection = AppError(
+                            code="AUTH_ROLE_MISSING",
+                            message="账号角色配置异常",
+                            status_code=403,
+                        )
+                    else:
+                        next_token = self._generate_token()
+                        next_session_id = f"rsess_{uuid4().hex}"
+                        record.revoked_at = now
+                        record.revoked_reason = "ROTATED"
+                        record.replaced_by_session_id = next_session_id
+                        session.add(
+                            AuthRefreshSessionModel(
+                                session_id=next_session_id,
+                                family_id=record.family_id,
+                                subject_id=record.subject_id,
+                                token_hash=self._hash_token(next_token),
+                                created_at=now,
+                                last_used_at=now,
+                                expires_at=record.expires_at,
+                            )
+                        )
+                        result = (
+                            next_token,
+                            max(1, int((record.expires_at - now).total_seconds())),
+                            StoredIdentity(
+                                subject_id=subject.subject_id,
+                                password_hash=subject.password_hash,
+                                status=subject.status,
+                                roles=frozenset(Role(code) for code in roles),
+                                failed_login_count=subject.failed_login_count,
+                                locked_until=subject.locked_until,
+                            ),
+                        )
+        if rejection is not None:
+            raise rejection
+        assert result is not None
+        return result
+
+    async def revoke(self, raw_token: str, *, reason: str = "LOGOUT") -> bool:
+        """按刷新令牌定位家族并吊销全部仍有效的成员。"""
+
+        now = datetime.now(UTC)
+        async with self._session_factory() as session, session.begin():
+            record = await session.scalar(
+                select(AuthRefreshSessionModel).where(
+                    AuthRefreshSessionModel.token_hash == self._hash_token(raw_token)
+                )
+            )
+            if record is None:
+                return False
+            update_result = await session.execute(
+                update(AuthRefreshSessionModel)
+                .where(
+                    AuthRefreshSessionModel.family_id == record.family_id,
+                    AuthRefreshSessionModel.revoked_at.is_(None),
+                )
+                .values(revoked_at=now, revoked_reason=reason)
+            )
+            return bool(update_result.rowcount)
+
+    async def revoke_subject(self, subject_id: str, *, reason: str = "ADMIN_REVOKED") -> int:
+        """管理员停用账号时吊销该主体全部刷新会话。"""
+
+        async with self._session_factory() as session, session.begin():
+            update_result = await session.execute(
+                update(AuthRefreshSessionModel)
+                .where(
+                    AuthRefreshSessionModel.subject_id == subject_id,
+                    AuthRefreshSessionModel.revoked_at.is_(None),
+                )
+                .values(revoked_at=datetime.now(UTC), revoked_reason=reason)
+            )
+            return int(update_result.rowcount or 0)
 
 
 class SqlAlchemyObjectAuthorizer(ObjectAuthorizationPort):

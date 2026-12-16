@@ -3,17 +3,25 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AgentWorkspace from './AgentWorkspace.vue'
 import CustomerWorkspace from './CustomerWorkspace.vue'
 import {
+  acceptDispatchAssignment,
+  cancelConversationDispatch,
   clearSession,
   finishConversation,
   confirmWrapUp,
   createWrapUp,
   createConversation,
+  editWrapUp,
+  enqueueConversationDispatch,
+  generateAgentCopilotDraft,
+  getAgentDispatchBoard,
   getContext,
   getConversation,
+  getConversationDispatchState,
   getCustomerTurn,
   getConversationTokenUsage,
   getModelOptions,
   getSopAssistance,
+  getWrapUp,
   isAuthenticationError,
   sendSopAssistanceReply,
   processSopReview,
@@ -25,22 +33,36 @@ import {
   listMessages,
   listRecommendations,
   login,
+  logout,
   readSession,
+  registerCustomer,
   recordRecommendationInteraction,
   renameConversationTitle,
   saveSession,
+  sendAgentDirectMessage,
   sendCustomerMessage,
   setConversationPinned,
   submitRecommendationFeedback,
   streamAgentEvents,
   streamConversationEvents,
+  transferDispatchAssignment,
+  updateAgentPresence,
+  verifyCustomerRegistration,
+  type CustomerRegistration,
+  releaseDispatchAssignment,
+  reclaimExpiredDispatchOffers,
+  type AgentCopilotDraft,
+  type AgentDispatchBoard,
+  type AgentPresenceStatus,
   type Conversation,
+  type ConversationDispatchState,
   type ConversationSummary,
   type ConversationWrapUp,
   type ConversationMessage,
   type CustomerServiceContext,
   type CustomerProfile,
   type CustomerWorkload,
+  type DispatchPriority,
   type Principal,
   type Recommendation,
   type RagReview,
@@ -54,10 +76,22 @@ import {
 const principal = ref<Principal | null>(readSession()?.principal ?? null)
 const username = ref('')
 const password = ref('')
+const authMode = ref<'login' | 'register'>('login')
+const authNotice = ref('')
+const registrationUsername = ref('')
+const registrationName = ref('')
+const registrationContactLast4 = ref('')
+const registrationPassword = ref('')
+const registrationPasswordConfirm = ref('')
+const registrationPending = ref<CustomerRegistration | null>(null)
+const verificationCode = ref('')
+const registrationBusy = ref(false)
+const registrationError = ref('')
 const busy = ref(false)
 const contextLoading = ref(false)
 const error = ref('')
 const realtimeNotice = ref('')
+const dispatchNotice = ref('')
 const customers = ref<CustomerProfile[]>([])
 const customerWorkloads = ref<CustomerWorkload[]>([])
 const selectedCustomerId = ref('')
@@ -68,6 +102,12 @@ const messages = ref<ConversationMessage[]>([])
 const recommendations = ref<Recommendation[]>([])
 const wrapUp = ref<ConversationWrapUp | null>(null)
 const sopAssistance = ref<SopAssistance | null>(null)
+const conversationDispatch = ref<ConversationDispatchState | null>(null)
+const agentDispatchBoard = ref<AgentDispatchBoard | null>(null)
+const dispatchBusy = ref(false)
+const sendingDirectReply = ref(false)
+const copilotDraft = ref<AgentCopilotDraft | null>(null)
+const copilotLoading = ref(false)
 const sendingAssistance = ref(false)
 const reviewingSop = ref(false)
 const reviewingRag = ref(false)
@@ -190,10 +230,18 @@ function scheduleEventRefresh(agent: boolean, current = true): void {
       const refreshCurrent = !agent || agentCurrentRefreshNeeded
       if (agent) agentCurrentRefreshNeeded = false
       // 所有授权客户的计数都刷新，不只刷新当前选中客户；一批事件只请求一次。
-      if (agent) customerWorkloads.value = await listCustomerWorkloads()
+      if (agent) {
+        const [workloads, board] = await Promise.all([
+          listCustomerWorkloads(),
+          getAgentDispatchBoard().catch(() => agentDispatchBoard.value),
+        ])
+        customerWorkloads.value = workloads
+        agentDispatchBoard.value = board
+      }
       if (!refreshCurrent) return
       if (selectedId && selectedId === conversation.value?.conversation_id) {
         await refreshMessages()
+        await refreshConversationDispatch(selectedId)
         if (agent) await refreshRecommendations()
         else {
           conversation.value = await getConversation(selectedId)
@@ -326,7 +374,13 @@ function connectEvents(conversationId: string) {
         if (event.payload.business_changed === true)
           businessRefreshNeeded = true
         scheduleEventRefresh(false)
-      } else if (event.event_type === 'CONVERSATION_UPDATED') {
+      } else if (
+        event.event_type === 'CONVERSATION_UPDATED' ||
+        event.event_type === 'QUEUE_STATUS_CHANGED' ||
+        event.event_type === 'ASSIGNMENT_CREATED' ||
+        event.event_type === 'ASSIGNMENT_ACCEPTED' ||
+        event.event_type === 'ASSIGNMENT_RELEASED'
+      ) {
         scheduleEventRefresh(false)
       }
     },
@@ -369,6 +423,8 @@ function resetMessages() {
   recommendations.value = []
   wrapUp.value = null
   sopAssistance.value = null
+  conversationDispatch.value = null
+  copilotDraft.value = null
   assistanceSubmission = null
   pendingTurnId.value = ''
   pendingSubmission.value = null
@@ -382,7 +438,8 @@ const selectedCustomer = computed(() =>
   customers.value.find((item) => item.customer_id === selectedCustomerId.value),
 )
 
-function signOut() {
+async function signOut() {
+  await logout().catch(() => undefined)
   reviewSubmissions.clear()
   businessRefreshNeeded = false
   contextRequest += 1
@@ -403,6 +460,29 @@ function signOut() {
   lastRequestKey.value = ''
   error.value = ''
   realtimeNotice.value = ''
+  dispatchNotice.value = ''
+  agentDispatchBoard.value = null
+  conversationDispatch.value = null
+}
+
+async function refreshConversationDispatch(conversationId: string) {
+  try {
+    const state = await getConversationDispatchState(conversationId)
+    if (conversation.value?.conversation_id === conversationId) {
+      conversationDispatch.value = state
+    }
+  } catch {
+    /* 派单状态不可用不应阻断主会话读取。 */
+  }
+}
+
+async function refreshAgentDispatchBoard() {
+  if (!isAgent.value) return
+  try {
+    agentDispatchBoard.value = await getAgentDispatchBoard()
+  } catch {
+    /* 工作板不可用不应阻断既有会话功能。 */
+  }
 }
 
 async function refreshCustomers() {
@@ -412,6 +492,7 @@ async function refreshCustomers() {
     customers.value = await listCustomers()
     if (isAgent.value) {
       customerWorkloads.value = await listCustomerWorkloads()
+      await refreshAgentDispatchBoard()
       connectAgentEvents()
     }
     if (
@@ -475,6 +556,99 @@ function selectCustomer(customerId: string) {
   void loadContext()
 }
 
+function switchAuthMode(mode: 'login' | 'register') {
+  authMode.value = mode
+  error.value = ''
+  registrationError.value = ''
+  if (mode === 'login') {
+    registrationPending.value = null
+    verificationCode.value = ''
+  }
+}
+
+function resetRegistrationPending() {
+  registrationPending.value = null
+  registrationError.value = ''
+}
+
+async function submitRegistration() {
+  registrationError.value = ''
+  authNotice.value = ''
+  const account = registrationUsername.value.trim()
+  const displayName = registrationName.value.trim()
+  const contactLast4 = registrationContactLast4.value.trim()
+  if (
+    !account ||
+    !displayName ||
+    !contactLast4 ||
+    !registrationPassword.value
+  ) {
+    registrationError.value = '请完整填写账号、客户名称、联系方式后四位与密码'
+    return
+  }
+  if (!/^[A-Za-z0-9_.-]{4,64}$/.test(account)) {
+    registrationError.value = '账号需为 4-64 位字母、数字、下划线、点或连字符'
+    return
+  }
+  if (!/^\d{4}$/.test(contactLast4)) {
+    registrationError.value = '联系方式后四位须为 4 位数字'
+    return
+  }
+  if (registrationPassword.value !== registrationPasswordConfirm.value) {
+    registrationError.value = '两次输入的密码不一致'
+    return
+  }
+  registrationBusy.value = true
+  try {
+    registrationPending.value = await registerCustomer({
+      username: account,
+      display_name: displayName,
+      contact_last4: contactLast4,
+      password: registrationPassword.value,
+    })
+    verificationCode.value = ''
+  } catch (cause) {
+    registrationError.value =
+      cause instanceof Error ? cause.message : '注册提交失败'
+  } finally {
+    registrationBusy.value = false
+  }
+}
+
+async function submitVerification() {
+  if (!registrationPending.value) return
+  registrationError.value = ''
+  const code = verificationCode.value.trim()
+  if (!/^\d{6}$/.test(code)) {
+    registrationError.value = '请输入 6 位数字验证码'
+    return
+  }
+  registrationBusy.value = true
+  try {
+    const verified = await verifyCustomerRegistration({
+      username: registrationPending.value.username,
+      verification_id: registrationPending.value.verification_id,
+      verification_code: code,
+    })
+    username.value = verified.username
+    password.value = ''
+    registrationPending.value = null
+    verificationCode.value = ''
+    registrationUsername.value = ''
+    registrationName.value = ''
+    registrationContactLast4.value = ''
+    registrationPassword.value = ''
+    registrationPasswordConfirm.value = ''
+    authMode.value = 'login'
+    authNotice.value = `账号 ${verified.username} 已激活，请使用刚才设置的密码登录。`
+  } catch (cause) {
+    registrationError.value =
+      cause instanceof Error ? cause.message : '验证码核验失败'
+  } finally {
+    registrationBusy.value = false
+  }
+}
+
 async function signIn() {
   if (!username.value.trim() || !password.value) {
     error.value = '请输入账号和密码'
@@ -529,6 +703,7 @@ async function selectConversation(conversationId: string) {
     turnTokenUsage.value = await getConversationTokenUsage(conversationId)
     clearCustomerNoticeIfRead(selectedCustomerId.value)
     if (isAgent.value) await refreshRecommendations()
+    await refreshConversationDispatch(conversationId)
     // 坐席已有覆盖全部客户的事件连接，不再给当前会话重复建立第二条连接。
     if (!isAgent.value) connectEvents(conversationId)
   } catch (cause) {
@@ -541,13 +716,15 @@ async function selectConversation(conversationId: string) {
 async function refreshRecommendations() {
   if (!conversation.value || !isAgent.value) return
   const id = conversation.value.conversation_id
-  const [items, progress] = await Promise.all([
+  const [items, progress, existingWrapUp] = await Promise.all([
     listRecommendations(id),
     getSopAssistance(id),
+    getWrapUp(id).catch(() => null),
   ])
   if (conversation.value?.conversation_id !== id) return
   recommendations.value = items
   sopAssistance.value = progress
+  wrapUp.value = existingWrapUp
   // 服务端明确完成或改变审批后，旧动作不再需要重发；不因网络断开自行判定失败。
   const submitted = reviewSubmissions.get(id)
   if (
@@ -560,6 +737,198 @@ async function refreshRecommendations() {
       !progress.needs_manual_review)
   )
     reviewSubmissions.delete(id)
+}
+
+async function enqueueDispatch(payload: {
+  priority: DispatchPriority
+  reason: string
+}) {
+  if (!conversation.value || dispatchBusy.value) return
+  dispatchBusy.value = true
+  error.value = ''
+  try {
+    conversationDispatch.value = await enqueueConversationDispatch(
+      conversation.value.conversation_id,
+      payload,
+      crypto.randomUUID(),
+    )
+    dispatchNotice.value = '人工服务请求已提交'
+    await refreshAgentDispatchBoard()
+  } catch (cause) {
+    error.value =
+      cause instanceof Error ? cause.message : '提交人工服务请求失败'
+  } finally {
+    dispatchBusy.value = false
+  }
+}
+
+async function cancelDispatch(reason: string) {
+  if (!conversation.value || dispatchBusy.value) return
+  dispatchBusy.value = true
+  error.value = ''
+  try {
+    conversationDispatch.value = await cancelConversationDispatch(
+      conversation.value.conversation_id,
+      reason,
+      crypto.randomUUID(),
+    )
+    dispatchNotice.value = '人工服务排队已取消'
+    await refreshAgentDispatchBoard()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '取消人工排队失败'
+  } finally {
+    dispatchBusy.value = false
+  }
+}
+
+async function changeAgentPresence(status: AgentPresenceStatus) {
+  if (!principal.value || !isAgent.value || dispatchBusy.value) return
+  dispatchBusy.value = true
+  error.value = ''
+  try {
+    await updateAgentPresence(principal.value.subject_id, status)
+    await refreshAgentDispatchBoard()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '更新坐席状态失败'
+  } finally {
+    dispatchBusy.value = false
+  }
+}
+
+async function openDispatchConversation(
+  customerId: string,
+  conversationId: string,
+) {
+  if (selectedCustomerId.value !== customerId) {
+    selectedCustomerId.value = customerId
+    await loadContext()
+  }
+  if (conversation.value?.conversation_id !== conversationId) {
+    await selectConversation(conversationId)
+  }
+}
+
+async function acceptDispatch(assignmentId: string) {
+  if (dispatchBusy.value) return
+  dispatchBusy.value = true
+  error.value = ''
+  try {
+    const assignment = await acceptDispatchAssignment(
+      assignmentId,
+      crypto.randomUUID(),
+    )
+    if (!assignment.customer_id) throw new Error('派单结果缺少客户标识')
+    await refreshAgentDispatchBoard()
+    await openDispatchConversation(
+      assignment.customer_id,
+      assignment.conversation_id,
+    )
+    dispatchNotice.value =
+      `已接入会话，服务工号 ${assignment.agent_code ?? ''}`.trim()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '接受派单失败'
+  } finally {
+    dispatchBusy.value = false
+  }
+}
+
+async function releaseDispatch(assignmentId: string, reason: string) {
+  if (dispatchBusy.value) return
+  dispatchBusy.value = true
+  error.value = ''
+  try {
+    const state = await releaseDispatchAssignment(
+      assignmentId,
+      reason,
+      crypto.randomUUID(),
+    )
+    if (conversation.value?.conversation_id === state.conversation_id) {
+      conversationDispatch.value = state
+    }
+    await refreshAgentDispatchBoard()
+    dispatchNotice.value = '人工服务已结束'
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '结束人工服务失败'
+  } finally {
+    dispatchBusy.value = false
+  }
+}
+
+async function transferDispatch(payload: {
+  assignmentId: string
+  targetAgentSubjectId: string
+  reason: string
+}) {
+  if (dispatchBusy.value) return
+  dispatchBusy.value = true
+  error.value = ''
+  try {
+    const state = await transferDispatchAssignment(
+      payload.assignmentId,
+      {
+        target_agent_subject_id: payload.targetAgentSubjectId,
+        reason: payload.reason,
+      },
+      crypto.randomUUID(),
+    )
+    if (conversation.value?.conversation_id === state.conversation_id) {
+      conversationDispatch.value = state
+    }
+    await refreshAgentDispatchBoard()
+    dispatchNotice.value = '会话已发起转交'
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '转交会话失败'
+  } finally {
+    dispatchBusy.value = false
+  }
+}
+
+async function reclaimDispatchOffers() {
+  if (dispatchBusy.value) return
+  dispatchBusy.value = true
+  try {
+    const result = await reclaimExpiredDispatchOffers()
+    await refreshAgentDispatchBoard()
+    dispatchNotice.value = `已回收 ${result.reclaimed_count} 条超时邀请`
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '回收超时邀请失败'
+  } finally {
+    dispatchBusy.value = false
+  }
+}
+
+async function sendDirectReply(content: string) {
+  if (!conversation.value || sendingDirectReply.value) return
+  sendingDirectReply.value = true
+  error.value = ''
+  try {
+    await sendAgentDirectMessage(
+      conversation.value.conversation_id,
+      content,
+      crypto.randomUUID(),
+    )
+    copilotDraft.value = null
+    await refreshMessages()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '发送人工回复失败'
+  } finally {
+    sendingDirectReply.value = false
+  }
+}
+
+async function requestCopilotDraft() {
+  if (!conversation.value || copilotLoading.value) return
+  copilotLoading.value = true
+  error.value = ''
+  try {
+    copilotDraft.value = await generateAgentCopilotDraft(
+      conversation.value.conversation_id,
+    )
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '生成参考建议失败'
+  } finally {
+    copilotLoading.value = false
+  }
 }
 
 /** 同一人工意见重试沿用操作编号，避免网络超时后产生两条重复回复。 */
@@ -741,6 +1110,31 @@ async function makeWrapUp() {
     )
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '生成小结失败'
+  }
+}
+
+async function saveWrapUpEdit(payload: {
+  topic_summary: string
+  resolved_items: string[]
+  unresolved_items: string[]
+  pending_follow_ups: string[]
+}) {
+  if (!conversation.value || !wrapUp.value) return
+  try {
+    wrapUp.value = await editWrapUp(conversation.value.conversation_id, {
+      expected_version: Number(wrapUp.value.version),
+      topic_summary: payload.topic_summary,
+      intent_ids: wrapUp.value.intent_ids ?? [],
+      resolved_items: payload.resolved_items,
+      unresolved_items: payload.unresolved_items,
+      actions_taken: wrapUp.value.actions_taken ?? [],
+      pending_follow_ups: payload.pending_follow_ups,
+      risk_flags: wrapUp.value.risk_flags ?? [],
+      source_message_ids: wrapUp.value.source_message_ids ?? [],
+      source_turn_ids: wrapUp.value.source_turn_ids ?? [],
+    })
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '保存小结修改失败'
   }
 }
 
@@ -940,39 +1334,166 @@ onBeforeUnmount(() => {
       <strong>客户服务</strong>
     </header>
     <a-card class="login-card" :bordered="false">
-      <div class="login-heading">
-        <a-avatar :size="48" class="login-avatar">A</a-avatar>
-        <h1>欢迎回来</h1>
-        <p>请使用您的账号登录。</p>
-      </div>
-      <form class="login-form" @submit.prevent="signIn">
-        <label for="login-username">账号</label>
-        <a-input
-          id="login-username"
-          v-model="username"
-          size="large"
-          autocomplete="username"
-          placeholder="请输入账号"
-        />
-        <label for="login-password">密码</label>
-        <a-input-password
-          id="login-password"
-          v-model="password"
-          size="large"
-          autocomplete="current-password"
-          placeholder="请输入密码"
-        />
-        <a-alert v-if="error" type="error">{{ error }}</a-alert>
+      <div class="auth-switch" role="tablist" aria-label="认证方式">
         <a-button
-          html-type="submit"
-          type="primary"
-          size="large"
-          long
-          :loading="busy"
+          type="text"
+          :class="{ 'is-active': authMode === 'login' }"
+          @click="switchAuthMode('login')"
         >
-          登录
+          账号登录
         </a-button>
-      </form>
+        <a-button
+          type="text"
+          :class="{ 'is-active': authMode === 'register' }"
+          @click="switchAuthMode('register')"
+        >
+          客户注册
+        </a-button>
+      </div>
+      <template v-if="authMode === 'login'">
+        <div class="login-heading">
+          <a-avatar :size="48" class="login-avatar">A</a-avatar>
+          <h1>欢迎回来</h1>
+          <p>请使用您的账号登录。</p>
+        </div>
+        <a-alert v-if="authNotice" type="success">{{ authNotice }}</a-alert>
+        <form class="login-form" @submit.prevent="signIn">
+          <label for="login-username">账号</label>
+          <a-input
+            id="login-username"
+            v-model="username"
+            size="large"
+            autocomplete="username"
+            placeholder="请输入账号"
+          />
+          <label for="login-password">密码</label>
+          <a-input-password
+            id="login-password"
+            v-model="password"
+            size="large"
+            autocomplete="current-password"
+            placeholder="请输入密码"
+          />
+          <a-alert v-if="error" type="error">{{ error }}</a-alert>
+          <a-button
+            html-type="submit"
+            type="primary"
+            size="large"
+            long
+            :loading="busy"
+          >
+            登录
+          </a-button>
+        </form>
+      </template>
+      <template v-else-if="!registrationPending">
+        <div class="login-heading">
+          <a-avatar :size="48" class="login-avatar">A</a-avatar>
+          <h1>创建客户账号</h1>
+          <p>系统会在服务端匹配已有客户资料。</p>
+        </div>
+        <form class="login-form" @submit.prevent="submitRegistration">
+          <label for="registration-username">登录账号</label>
+          <a-input
+            id="registration-username"
+            v-model="registrationUsername"
+            size="large"
+            autocomplete="username"
+            placeholder="4-64 位字母、数字、下划线、点或连字符"
+          />
+          <label for="registration-name">客户名称</label>
+          <a-input
+            id="registration-name"
+            v-model="registrationName"
+            size="large"
+            placeholder="请输入客户资料中的名称"
+          />
+          <label for="registration-contact">联系方式后四位</label>
+          <a-input
+            id="registration-contact"
+            v-model="registrationContactLast4"
+            size="large"
+            :max-length="4"
+            placeholder="4 位数字"
+          />
+          <label for="registration-password">登录密码</label>
+          <a-input-password
+            id="registration-password"
+            v-model="registrationPassword"
+            size="large"
+            autocomplete="new-password"
+            placeholder="至少 10 位，并包含大小写字母和数字"
+          />
+          <label for="registration-password-confirm">确认密码</label>
+          <a-input-password
+            id="registration-password-confirm"
+            v-model="registrationPasswordConfirm"
+            size="large"
+            autocomplete="new-password"
+            placeholder="请再次输入密码"
+          />
+          <a-alert v-if="registrationError" type="error">{{
+            registrationError
+          }}</a-alert>
+          <a-button
+            html-type="submit"
+            type="primary"
+            size="large"
+            long
+            :loading="registrationBusy"
+          >
+            提交并获取验证码
+          </a-button>
+        </form>
+      </template>
+      <template v-else>
+        <div class="login-heading">
+          <a-avatar :size="48" class="login-avatar">A</a-avatar>
+          <h1>完成账号核验</h1>
+          <p>核验成功后，账号才会激活并绑定客户资料。</p>
+        </div>
+        <div
+          v-if="registrationPending.mock_verification_code"
+          class="mock-verification-card"
+        >
+          <span>本地环境模拟验证码</span>
+          <strong>{{ registrationPending.mock_verification_code }}</strong>
+          <a-button
+            type="text"
+            @click="
+              verificationCode =
+                registrationPending?.mock_verification_code ?? ''
+            "
+          >
+            填入
+          </a-button>
+        </div>
+        <form class="login-form" @submit.prevent="submitVerification">
+          <label for="verification-code">6 位验证码</label>
+          <a-input
+            id="verification-code"
+            v-model="verificationCode"
+            size="large"
+            :max-length="6"
+            placeholder="请输入 6 位数字验证码"
+          />
+          <a-alert v-if="registrationError" type="error">{{
+            registrationError
+          }}</a-alert>
+          <a-button
+            html-type="submit"
+            type="primary"
+            size="large"
+            long
+            :loading="registrationBusy"
+          >
+            核验并激活
+          </a-button>
+          <a-button type="text" long @click="resetRegistrationPending">
+            返回修改注册资料
+          </a-button>
+        </form>
+      </template>
       <a-divider />
       <p class="login-reminder">保护账户信息，请勿向他人透露密码或验证码。</p>
     </a-card>
@@ -987,6 +1508,19 @@ onBeforeUnmount(() => {
         <span v-if="isAgent" class="header-context">坐席工作台</span>
       </div>
       <div class="account-actions">
+        <a-select
+          v-if="isAgent && agentDispatchBoard"
+          :model-value="agentDispatchBoard.agent.status"
+          :disabled="dispatchBusy"
+          size="small"
+          style="width: 118px"
+          @change="changeAgentPresence($event as AgentPresenceStatus)"
+        >
+          <a-option value="AVAILABLE">可接待</a-option>
+          <a-option value="BUSY">忙碌</a-option>
+          <a-option value="PAUSED">暂停接待</a-option>
+          <a-option value="OFFLINE">离线</a-option>
+        </a-select>
         <div
           class="account-profile"
           :aria-label="`当前账户：${isAgent ? '坐席' : (selectedCustomer?.display_name ?? '客户')}`"
@@ -1002,6 +1536,16 @@ onBeforeUnmount(() => {
         </a-button>
       </div>
     </a-layout-header>
+
+    <a-alert
+      v-if="dispatchNotice"
+      type="success"
+      closable
+      class="page-alert"
+      @close="dispatchNotice = ''"
+    >
+      {{ dispatchNotice }}
+    </a-alert>
 
     <a-alert
       v-if="realtimeNotice"
@@ -1041,6 +1585,12 @@ onBeforeUnmount(() => {
         :sending-assistance="sendingAssistance"
         :reviewing-sop="reviewingSop"
         :reviewing-rag="reviewingRag"
+        :dispatch-board="agentDispatchBoard"
+        :conversation-dispatch="conversationDispatch"
+        :dispatch-busy="dispatchBusy"
+        :sending-direct-reply="sendingDirectReply"
+        :copilot-draft="copilotDraft"
+        :copilot-loading="copilotLoading"
         @send-assistance="sendAssistance"
         @review-sop="reviewSop"
         @review-rag="reviewRag"
@@ -1051,7 +1601,17 @@ onBeforeUnmount(() => {
         @recommendation-action="recordRecommendation"
         @recommendation-feedback="rateRecommendation"
         @create-wrap-up="makeWrapUp"
+        @edit-wrap-up="saveWrapUpEdit"
         @confirm-wrap-up="finishWrapUp"
+        @change-presence="changeAgentPresence"
+        @accept-dispatch="acceptDispatch"
+        @release-dispatch="releaseDispatch"
+        @transfer-dispatch="transferDispatch"
+        @reclaim-dispatch="reclaimDispatchOffers"
+        @open-dispatch-conversation="openDispatchConversation"
+        @send-direct-reply="sendDirectReply"
+        @request-copilot-draft="requestCopilotDraft"
+        @clear-copilot-draft="copilotDraft = null"
       />
       <CustomerWorkspace
         v-else
@@ -1061,6 +1621,8 @@ onBeforeUnmount(() => {
         :conversation="conversation"
         :conversations="conversations"
         :messages="messages"
+        :dispatch-state="conversationDispatch"
+        :dispatch-busy="dispatchBusy"
         :sending="sending"
         :pending="Boolean(pendingTurnId)"
         :token-usage="turnTokenUsage"
@@ -1076,6 +1638,8 @@ onBeforeUnmount(() => {
         @toggle-pinned="toggleConversationPinned"
         @delete-conversation="removeConversation"
         @refresh-turn="refreshTurn"
+        @enqueue-dispatch="enqueueDispatch"
+        @cancel-dispatch="cancelDispatch"
       />
     </a-layout-content>
   </a-layout>

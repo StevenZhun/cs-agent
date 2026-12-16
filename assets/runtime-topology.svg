@@ -1,27 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="runtime-topology-title runtime-topology-desc" id="runtime-topology-root">
-      <title id="runtime-topology-title">智能客服系统运行拓扑</title>
-      <desc id="runtime-topology-desc">展示浏览器经 Nginx 和 BFF 进入 AI Runtime 的主请求链，以及业务服务、恢复进程、质量服务、状态存储和模型供应商之间的调用关系。</desc>
+      <title id="runtime-topology-title">智能客服框架运行拓扑与基础设施依赖</title>
+      <desc id="runtime-topology-desc">展示浏览器经 Nginx 和 BFF 进入 AI Runtime 的主请求链，以及客户数据、内容发布、恢复进程、质量服务、状态存储、向量检索和外部模型之间的调用关系。</desc>
       <defs>
-      <style>#runtime-topology-root { --paper: #f5f5f5;
+      <style>#runtime-topology-root { --paper: #f7f7f8;
       --surface: #ffffff;
-      --ink: #2d3142;
-      --muted: #4f5d75;
-      --soft: #5a6580;
-      --rule: #dadce2;
-      --accent: #bf4520;
-      --accent-dark: #943519;
-      --accent-tint: #f8ece8;
-      --link: #2e5aa8;
-      --link-tint: #eef3fb;
-      --async: #536f5a;
-      --async-tint: #eff5f0;
+      --ink: #182033;
+      --muted: #53627b;
+      --soft: #66758d;
+      --rule: #d6deea;
+      --accent: #c3411d;
+      --accent-dark: #9b2f11;
+      --accent-tint: #faf0ed;
+      --link: #2f5fb3;
+      --link-tint: #eef4ff;
+      --async: #60738f;
+      --async-tint: #f2f5f9;
       --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
       --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace; }
       #runtime-topology-root { color: var(--ink); font-family: var(--font-sans); }
       #runtime-topology-root .diagram-container { width: 100%; overflow-x: auto; }
-      #runtime-topology-root .title { font: 700 26px var(--font-sans); fill: #ffffff; }
-      #runtime-topology-root .subtitle { font: 500 13px var(--font-sans); fill: #dbe7ff; }
+      #runtime-topology-root .title { font: 750 30px var(--font-sans); fill: var(--ink); }
+      #runtime-topology-root .subtitle { font: 650 11px var(--font-mono); fill: #4f5d75; letter-spacing: .14em; }
       #runtime-topology-root .zone-name { font: 700 13px var(--font-sans); fill: #52627a; }
       #runtime-topology-root .zone-note { font: 400 10px var(--font-sans); fill: #8491a6; }
       #runtime-topology-root .node-name { font: 700 16px var(--font-sans); fill: var(--ink); }
@@ -47,21 +47,21 @@
         </marker>
       </defs>
 
-      <rect width="1280" height="720" fill="#f5f5f5"/>
-      <rect x="24" y="20" width="1232" height="64" rx="8" fill="url(#runtime-topology-runtime-header-gradient)"/>
-      <text class="title" x="48" y="58">智能客服系统 · 运行拓扑</text>
-      <text class="subtitle" x="1232" y="57" text-anchor="end">主请求链 + 业务依赖 + 恢复与质量旁路</text>
+      <rect width="1280" height="720" fill="#f7f7f8"/>
+      <text class="title" x="36" y="58">系统运行拓扑与基础设施依赖</text>
+      <text class="subtitle" x="1244" y="55" text-anchor="end">ARCHITECTURE · RUNTIME TOPOLOGY</text>
+      <line x1="36" y1="82" x2="1244" y2="82" stroke="#d6deea" stroke-width="1.2"/>
 
       <!-- Quiet zones establish responsibility without pretending every zone is a process. -->
-      <rect x="24" y="108" width="260" height="516" rx="8" fill="#ffffff" stroke="#dadce2"/>
+      <rect x="24" y="108" width="260" height="516" rx="10" fill="#f8fafc" stroke="#d6deea"/>
       <text class="zone-name" x="44" y="134">使用入口</text>
       <text class="zone-note" x="44" y="151">客户与坐席共享统一 HTTPS 入口</text>
 
-      <rect x="304" y="108" width="600" height="516" rx="8" fill="#ffffff" stroke="#dadce2"/>
+      <rect x="304" y="108" width="600" height="516" rx="10" fill="#f8fafc" stroke="#d6deea"/>
       <text class="zone-name" x="324" y="134">应用服务</text>
       <text class="zone-note" x="324" y="151">同步受理、AI 编排、业务查询、恢复与质量记录</text>
 
-      <rect x="924" y="108" width="332" height="516" rx="8" fill="#ffffff" stroke="#dadce2"/>
+      <rect x="924" y="108" width="332" height="516" rx="10" fill="#f8fafc" stroke="#d6deea"/>
       <text class="zone-name" x="944" y="134">运行依赖</text>
       <text class="zone-note" x="944" y="151">权威事实、发布投影、向量索引与外部模型能力</text>
 
@@ -69,12 +69,12 @@
       <g fill="none" stroke-linecap="round" stroke-linejoin="round">
         <!-- Primary request path. -->
         <path d="M154 240 V320" stroke="#2e5aa8" stroke-width="2" marker-end="url(#runtime-topology-runtime-arrow-primary)"/>
-        <path d="M252 356 H288 Q296 356 296 348 V212 Q296 204 304 204 H340" stroke="#2e5aa8" stroke-width="2" marker-end="url(#runtime-topology-runtime-arrow-primary)"/>
+        <path d="M252 356 H288 Q296 356 296 348 V200 Q296 192 304 192 H340" stroke="#2e5aa8" stroke-width="2" marker-end="url(#runtime-topology-runtime-arrow-primary)"/>
         <path d="M560 204 H648" stroke="#2e5aa8" stroke-width="2" marker-end="url(#runtime-topology-runtime-arrow-primary)"/>
 
         <!-- BFF and AI Runtime share the authoritative business service. -->
-        <path d="M500 240 V280 Q500 288 508 288 H558 Q566 288 566 296 V336" stroke="#7d879a" stroke-width="1.5" marker-end="url(#runtime-topology-runtime-arrow)"/>
-        <path d="M716 240 V296 Q716 304 708 304 H650 Q642 304 642 312 V336" stroke="#7d879a" stroke-width="1.5" marker-end="url(#runtime-topology-runtime-arrow)"/>
+        <path d="M420 240 V336" stroke="#7d879a" stroke-width="1.5" marker-end="url(#runtime-topology-runtime-arrow)"/>
+        <path d="M758 240 V296 Q758 304 750 304 H488 Q480 304 480 312 V336" stroke="#7d879a" stroke-width="1.5" marker-end="url(#runtime-topology-runtime-arrow)"/>
 
         <!-- State and projection access. -->
         <path d="M520 240 V256 Q520 264 528 264 H924 Q932 264 932 272 V284 Q932 292 940 292 H956" stroke="#7d879a" stroke-width="1.4" marker-end="url(#runtime-topology-runtime-arrow)"/>
@@ -82,11 +82,14 @@
 
         <!-- Model calls and asynchronous quality recording. -->
         <path d="M868 216 H916 Q920 216 920 224 V480 Q920 488 928 488 H956" stroke="#7d879a" stroke-width="1.5" marker-end="url(#runtime-topology-runtime-arrow)"/>
-        <path d="M758 240 V488" stroke="#536f5a" stroke-width="1.5" stroke-dasharray="5 5" marker-end="url(#runtime-topology-runtime-arrow-async)"/>
+        <path d="M868 230 H884 Q892 230 892 238 V516 Q892 524 884 524 H868" stroke="#60738f" stroke-width="1.5" stroke-dasharray="5 5" marker-end="url(#runtime-topology-runtime-arrow-async)"/>
+
+        <!-- Published FAQ/SOP/RAG content is projected into online stores. -->
+        <path d="M868 372 H908 Q916 372 916 364 V348 Q916 340 924 340 H956" stroke="#2f5fb3" stroke-width="1.5" marker-end="url(#runtime-topology-runtime-arrow-primary)"/>
 
         <!-- Recovery is passive until an interrupted or unknown-result run is found. -->
-        <path d="M340 524 H324 Q316 524 316 516 V212 Q316 204 324 204 H340" stroke="#536f5a" stroke-width="1.4" stroke-dasharray="5 5" marker-end="url(#runtime-topology-runtime-arrow-async)"/>
-        <path d="M450 488 V448 H884 Q892 448 892 440 V212 Q892 204 884 204 H868" stroke="#536f5a" stroke-width="1.4" stroke-dasharray="5 5" marker-end="url(#runtime-topology-runtime-arrow-async)"/>
+        <path d="M340 524 H324 Q316 524 316 516 V224 Q316 216 324 216 H340" stroke="#536f5a" stroke-width="1.4" stroke-dasharray="5 5" marker-end="url(#runtime-topology-runtime-arrow-async)"/>
+        <path d="M560 524 H612 Q620 524 620 516 V224 Q620 216 628 216 H648" stroke="#536f5a" stroke-width="1.4" stroke-dasharray="5 5" marker-end="url(#runtime-topology-runtime-arrow-async)"/>
       </g>
 
       <!-- Opaque label masks keep edge labels separate from their strokes. -->
@@ -102,7 +105,7 @@
       </g>
 
       <!-- Entry nodes. -->
-      <rect x="56" y="168" width="196" height="72" rx="8" fill="#eef3fb" stroke="#9fb3d4" stroke-width="1.2"/>
+      <rect x="56" y="168" width="196" height="72" rx="8" fill="#eef4ff" stroke="#91acd8" stroke-width="1.2"/>
       <text class="node-name" x="154" y="196" text-anchor="middle">客户 / 坐席浏览器</text>
       <text class="node-note" x="154" y="217" text-anchor="middle">咨询、审核与实时消息</text>
 
@@ -111,23 +114,27 @@
       <text class="node-note" x="154" y="369" text-anchor="middle">TLS、静态资源与反向代理</text>
 
       <!-- Application nodes. -->
-      <rect x="340" y="168" width="220" height="72" rx="8" fill="#eef3fb" stroke="#9fb3d4" stroke-width="1.2"/>
+      <rect x="340" y="168" width="220" height="72" rx="8" fill="#eef4ff" stroke="#91acd8" stroke-width="1.2"/>
       <text class="node-name" x="450" y="196" text-anchor="middle">BFF</text>
-      <text class="node-note" x="450" y="217" text-anchor="middle">鉴权、幂等、消息、SSE 与输出门</text>
+      <text class="node-note" x="450" y="217" text-anchor="middle">鉴权、派单、消息、SSE 与输出门</text>
 
-      <rect x="648" y="168" width="220" height="72" rx="8" fill="#f8ece8" stroke="#bf4520" stroke-width="1.5"/>
+      <rect x="648" y="168" width="220" height="72" rx="8" fill="#faf0ed" stroke="#c3411d" stroke-width="1.5"/>
       <text class="focal-name" x="758" y="196" text-anchor="middle">AI Runtime</text>
       <text class="focal-note" x="758" y="217" text-anchor="middle">LangGraph · 路由 / FAQ / SOP / RAG</text>
 
-      <rect x="494" y="336" width="220" height="72" rx="8" fill="#ffffff" stroke="#c8d4e5"/>
-      <text class="node-name" x="604" y="364" text-anchor="middle">Customer Data</text>
-      <text class="node-note" x="604" y="385" text-anchor="middle">客户资料、服务记录与受控业务接口</text>
+      <rect x="340" y="336" width="220" height="72" rx="8" fill="#ffffff" stroke="#c8d4e5"/>
+      <text class="node-name" x="450" y="364" text-anchor="middle">Customer Data</text>
+      <text class="node-note" x="450" y="385" text-anchor="middle">客户资料、服务记录与业务适配接口</text>
 
-      <rect x="340" y="488" width="220" height="72" rx="8" fill="#eff5f0" stroke="#9ab09e"/>
+      <rect x="648" y="336" width="220" height="72" rx="8" fill="#ffffff" stroke="#91acd8" stroke-width="1.2"/>
+      <text class="node-name" x="758" y="364" text-anchor="middle">Content 发布模块</text>
+      <text class="node-note" x="758" y="385" text-anchor="middle">FAQ / SOP / RAG 审核、发布与投影</text>
+
+      <rect x="340" y="488" width="220" height="72" rx="8" fill="#f2f5f9" stroke="#a8b5c8"/>
       <text class="node-name" x="450" y="516" text-anchor="middle">BFF Recovery</text>
       <text class="node-note" x="450" y="537" text-anchor="middle">恢复中断或结果未知的运行</text>
 
-      <rect x="648" y="488" width="220" height="72" rx="8" fill="#eff5f0" stroke="#9ab09e"/>
+      <rect x="648" y="488" width="220" height="72" rx="8" fill="#f2f5f9" stroke="#a8b5c8"/>
       <text class="node-name" x="758" y="516" text-anchor="middle">Quality</text>
       <text class="node-note" x="758" y="537" text-anchor="middle">异步质量记录与分析，不参与同步放行</text>
 
@@ -144,7 +151,7 @@
 
       <rect x="956" y="436" width="268" height="104" rx="8" fill="#ffffff" stroke="#aab8ca" stroke-width="1.2"/>
       <text class="node-name" x="976" y="464">模型与决策供应商</text>
-      <text class="node-note" x="976" y="483">主链模型调用与可选 Jev 旁路观测</text>
+      <text class="node-note" x="976" y="483">主 LLM、Embedding、Reranker 与可选 Jev</text>
       <rect x="976" y="500" width="54" height="22" rx="6" fill="#eef3fb" stroke="#b4c3dd"/>
       <text class="chip" x="1003" y="515" text-anchor="middle">LLM</text>
       <rect x="1038" y="500" width="80" height="22" rx="6" fill="#eef3fb" stroke="#b4c3dd"/>
@@ -160,5 +167,5 @@
       <text class="footer" x="276" y="682">业务或数据依赖</text>
       <line x1="430" y1="678" x2="464" y2="678" stroke="#536f5a" stroke-width="1.5" stroke-dasharray="5 5" marker-end="url(#runtime-topology-runtime-arrow-async)"/>
       <text class="footer" x="476" y="682">异步、被动或恢复路径</text>
-      <text class="footer" x="1232" y="682" text-anchor="end">内容发布能力折叠在应用与存储职责中，并非独立常驻服务</text>
+      <text class="footer" x="1232" y="682" text-anchor="end">etcd 与 MinIO 仅服务 Milvus 内部元数据和向量对象存储，业务服务不直接访问</text>
     </svg>

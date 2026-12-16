@@ -504,6 +504,139 @@ class RuntimeTurnProcessor:
             )
             return response
 
+    async def execute_copilot(self, request: ExecuteGraphTurnRequest) -> ExecuteGraphTurnResponse:
+        """隔离执行一次只读坐席辅助推理，不读取或写入正式会话 checkpoint。"""
+
+        if not request.thread_id.startswith("copilot_"):
+            raise RuntimeTurnError("copilot draft must use an isolated copilot_ thread_id")
+        copilot_graph = self._runtime.copilot_graph
+        if copilot_graph is None:
+            raise RuntimeTurnError("copilot graph is not initialized")
+
+        started_at = datetime.now(UTC)
+        async with await AsyncConnection.connect(self._database_dsn) as connection:
+            cursor = await connection.execute(
+                "SELECT customer_id, channel FROM app.conversation WHERE conversation_id = %s",
+                (request.conversation_id,),
+            )
+            row = await cursor.fetchone()
+        if row is None:
+            raise RuntimeTurnError("conversation does not exist for copilot draft")
+
+        state = await copilot_graph.ainvoke(
+            checkpoint_graph_input(
+                request,
+                started_at=started_at,
+                customer_id=row[0],
+                channel=row[1],
+            ),
+            {"configurable": {"thread_id": request.thread_id}},
+        )
+        if (
+            state.get("terminal_turn_id") != request.turn_id
+            or state.get("terminal_run_id") != request.run_id
+        ):
+            raise RuntimeTurnError("copilot graph did not produce terminal output")
+
+        retrieval_payload = state.get("rag_retrieval")
+        draft_payload = state.get("rag_draft")
+        rag_requires_review = bool(
+            state.get("terminal_response_path") == "RAG" and draft_payload
+        )
+        terminal = GraphTerminalSnapshot(
+            graph_interrupted=rag_requires_review,
+            business_operation=(
+                state.get("business_operation")
+                if state.get("terminal_response_path") == "SOP"
+                else None
+            ),
+            sop_notice_included=(
+                state.get("sop_notice_included", False)
+                if state.get("terminal_response_path") == "SOP"
+                else False
+            ),
+            response_path=state["terminal_response_path"],
+            content=state["terminal_content"],
+            reason_code=state["terminal_reason_code"],
+            policy_intent_id=state.get("policy_intent_id"),
+            policy_answer_version=state.get("policy_answer_version"),
+            answer_content_hash=state.get("answer_content_hash"),
+            sop_progress=(
+                state.get("active_sop_execution")
+                if state.get("terminal_response_path") == "SOP"
+                else None
+            ),
+            sop_release_version=(
+                state.get("sop_release_version")
+                if state.get("terminal_response_path") == "SOP"
+                else None
+            ),
+            business_tool_results=(),
+            pending_sop_lookup=None,
+            sop_lookup_batches=(),
+            sop_lookup_selection_events=(),
+            faq_resolution=(
+                FaqResolutionResult.model_validate(state["faq_resolution"])
+                if state.get("faq_turn_id") == request.turn_id and state.get("faq_resolution")
+                else None
+            ),
+            pending_clarification=(
+                state.get("pending_clarification")
+                if state.get("terminal_response_path") == "CLARIFICATION"
+                else None
+            ),
+            retrieval_result=(
+                RetrievalResult.model_validate(retrieval_payload)
+                if state.get("terminal_response_path") == "RAG"
+                and state.get("rag_turn_id") == request.turn_id
+                and retrieval_payload
+                else None
+            ),
+            rag_draft=(
+                RagDraft.model_validate(draft_payload)
+                if state.get("terminal_response_path") == "RAG"
+                and state.get("rag_generation_turn_id") == request.turn_id
+                and draft_payload
+                else None
+            ),
+            rag_review=None,
+        )
+        return ExecuteGraphTurnResponse(
+            conversation_id=request.conversation_id,
+            thread_id=request.thread_id,
+            turn_id=request.turn_id,
+            run_id=request.run_id,
+            normalized_query=state["normalized_query"],
+            effective_query=state["effective_query"],
+            turn_sequence=state["turn_sequence"],
+            context_cycle_id=str(state.get("context_cycle_id") or f"ctx:{request.thread_id}:0"),
+            replayed=False,
+            terminal=terminal,
+            decision_trace=(
+                DecisionTrace.model_validate(state["decision_trace"])
+                if state.get("decision_trace")
+                else None
+            ),
+            routing_decision=(
+                RoutingDecision.model_validate(state["routing_decision"])
+                if state.get("routing_turn_id") == request.turn_id
+                and state.get("routing_decision")
+                else None
+            ),
+            routing_trace=(
+                DecisionTrace.model_validate(state["routing_trace"])
+                if state.get("routing_turn_id") == request.turn_id
+                and state.get("routing_trace")
+                else None
+            ),
+            model_calls=tuple(
+                ModelCallRecord.model_validate(item)
+                for item in state.get("model_calls", [])
+                if item.get("turn_id") == request.turn_id
+                and item.get("run_id") == request.run_id
+            ),
+        )
+
     async def inspect_sop(
         self, conversation_id: str, thread_id: str
     ) -> GraphTerminalSnapshot | None:

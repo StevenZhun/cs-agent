@@ -34,7 +34,11 @@ class SubjectModel(Base):
     __tablename__ = "subject"
     __table_args__ = (
         CheckConstraint("subject_type IN ('CUSTOMER', 'STAFF')", name="subject_type"),
-        CheckConstraint("status IN ('ACTIVE', 'DISABLED')", name="status"),
+        CheckConstraint(
+            "status IN ('PENDING_VERIFICATION', 'ACTIVE', 'LOCKED', 'DISABLED')",
+            name="status",
+        ),
+        CheckConstraint("failed_login_count >= 0", name="failed_login_non_negative"),
         {"schema": "app"},
     )
 
@@ -42,12 +46,75 @@ class SubjectModel(Base):
     subject_type: Mapped[str] = mapped_column(String(16), nullable=False)
     username: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
     password_hash: Mapped[str | None] = mapped_column(String(255))
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="ACTIVE")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="ACTIVE")
+    failed_login_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class AccountVerificationModel(Base):
+    """客户注册核验记录，只保存加盐验证码摘要与尝试次数。"""
+
+    __tablename__ = "account_verification"
+    __table_args__ = (
+        CheckConstraint("purpose IN ('REGISTER_ACTIVATE')", name="purpose"),
+        CheckConstraint("attempt_count >= 0 AND max_attempts > 0", name="attempts"),
+        Index("ix_account_verification_subject_created", "subject_id", "created_at"),
+        {"schema": "app"},
+    )
+
+    verification_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    subject_id: Mapped[str] = mapped_column(
+        ForeignKey("app.subject.subject_id", ondelete="CASCADE"), nullable=False
+    )
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False)
+    code_salt: Mapped[str] = mapped_column(String(64), nullable=False)
+    code_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class AdminAuditEventModel(Base):
+    """不可变管理员审计日志，不记录明文凭证或密钥。"""
+
+    __tablename__ = "admin_audit_event"
+    __table_args__ = (
+        CheckConstraint("outcome IN ('SUCCESS', 'REJECTED')", name="outcome"),
+        Index("ix_admin_audit_event_created", "created_at"),
+        Index("ix_admin_audit_event_target", "target_type", "target_id", "created_at"),
+        {"schema": "app"},
+    )
+
+    audit_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    actor_subject_id: Mapped[str] = mapped_column(
+        ForeignKey("app.subject.subject_id", ondelete="RESTRICT"), nullable=False
+    )
+    actor_roles: Mapped[list[str]] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"), nullable=False
+    )
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    request_id: Mapped[str | None] = mapped_column(String(64))
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason: Mapped[str] = mapped_column(String(240), nullable=False)
+    metadata_json: Mapped[dict[str, object]] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"), nullable=False, default=dict
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 
 
@@ -1159,6 +1226,310 @@ class ConversationEventModel(Base):
     occurred_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, comment="事件写入时间。"
     )
+
+
+class AgentProfileModel(Base):
+    """坐席对外工号、在线状态、最大接待容量与技能标签。"""
+
+    __tablename__ = "agent_profile"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('OFFLINE', 'AVAILABLE', 'BUSY', 'PAUSED')",
+            name="status",
+        ),
+        CheckConstraint(
+            "max_active_conversations >= 1 AND max_active_conversations <= 50",
+            name="max_capacity",
+        ),
+        {"schema": "app", "comment": "坐席在线状态、对外工号与接待容量档案。"},
+    )
+
+    subject_id: Mapped[str] = mapped_column(
+        ForeignKey("app.subject.subject_id", ondelete="CASCADE"),
+        primary_key=True,
+        comment="坐席登录主体编号，一对一关联 app.subject。",
+    )
+    agent_code: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        unique=True,
+        comment="坐席对外展示工号（如 AG-0001），与内部 subject_id 解耦。",
+    )
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="OFFLINE",
+        comment="坐席接待状态：OFFLINE / AVAILABLE / BUSY / PAUSED。",
+    )
+    max_active_conversations: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=3,
+        comment="坐席同时允许接待的最大人工会话数上限。",
+    )
+    skill_tags: Mapped[list[str]] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"),
+        nullable=False,
+        default=list,
+        comment="坐席可选业务技能标签数组，用于后续按技能路由匹配。",
+    )
+    last_assigned_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        comment="最近一次获派会话时间，用于同占用数下公平轮转。",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        comment="坐席档案创建时间。",
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+        comment="坐席档案最后更新时间。",
+    )
+
+
+class DispatchQueueItemModel(Base):
+    """会话人工派单队列项。"""
+
+    __tablename__ = "dispatch_queue_item"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('WAITING', 'OFFERED', 'ACCEPTED', 'EXPIRED', 'CANCELLED')",
+            name="status",
+        ),
+        CheckConstraint("priority IN ('NORMAL', 'HIGH', 'URGENT')", name="priority"),
+        Index("ix_dispatch_queue_fifo", "status", "priority_rank", "enqueued_at"),
+        {"schema": "app", "comment": "会话人工派单队列项；与业务会话状态正交。"},
+    )
+
+    queue_item_id: Mapped[str] = mapped_column(
+        String(64), primary_key=True, comment="派单队列项唯一编号。"
+    )
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("app.conversation.conversation_id", ondelete="RESTRICT"),
+        nullable=False,
+        comment="关联待人工接待的业务会话编号。",
+    )
+    customer_id: Mapped[str] = mapped_column(
+        ForeignKey("business.customer.customer_id", ondelete="RESTRICT"),
+        nullable=False,
+        comment="关联客户业务编号。",
+    )
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        comment="队列状态：WAITING / OFFERED / ACCEPTED / EXPIRED / CANCELLED。",
+    )
+    priority: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="NORMAL",
+        comment="排队优先级枚举：NORMAL / HIGH / URGENT。",
+    )
+    priority_rank: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=10,
+        comment="排序权重值（URGENT=30 > HIGH=20 > NORMAL=10）。",
+    )
+    required_skill: Mapped[str | None] = mapped_column(
+        String(64), comment="可选的技能匹配条件。"
+    )
+    reason: Mapped[str] = mapped_column(
+        String(200), nullable=False, comment="进入人工队列的原因说明。"
+    )
+    requested_by_subject_id: Mapped[str] = mapped_column(
+        ForeignKey("app.subject.subject_id", ondelete="RESTRICT"),
+        nullable=False,
+        comment="发起入队请求的主体编号。",
+    )
+    current_assignment_id: Mapped[str | None] = mapped_column(
+        String(64), comment="当前活动或待确认的分配记录编号。"
+    )
+    offer_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="当前邀请等待坐席接受的截止时间。"
+    )
+    enqueued_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        comment="进入等待队列时间，用于同优先级 FIFO 排序。",
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+        comment="队列项最后更新时间。",
+    )
+
+
+class DispatchAssignmentModel(Base):
+    """单次坐席分配记录。"""
+
+    __tablename__ = "dispatch_assignment"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('OFFERED', 'ACTIVE', 'RELEASED', 'TRANSFERRED')",
+            name="status",
+        ),
+        Index("ix_dispatch_assignment_agent_status", "agent_subject_id", "status"),
+        Index("ix_dispatch_assignment_offer_expiry", "status", "offer_expires_at"),
+        {
+            "schema": "app",
+            "comment": "会话分配记录；OFFERED 不等于已接管，接受后转为 ACTIVE。",
+        },
+    )
+
+    assignment_id: Mapped[str] = mapped_column(
+        String(64), primary_key=True, comment="单次坐席分配唯一编号。"
+    )
+    queue_item_id: Mapped[str] = mapped_column(
+        ForeignKey("app.dispatch_queue_item.queue_item_id", ondelete="RESTRICT"),
+        nullable=False,
+        comment="所属派单队列项编号。",
+    )
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("app.conversation.conversation_id", ondelete="RESTRICT"),
+        nullable=False,
+        comment="被分配的业务会话编号。",
+    )
+    agent_subject_id: Mapped[str] = mapped_column(
+        ForeignKey("app.subject.subject_id", ondelete="RESTRICT"),
+        nullable=False,
+        comment="被派单或接待的坐席主体编号。",
+    )
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        comment="分配状态：OFFERED / ACTIVE / RELEASED / TRANSFERRED。",
+    )
+    offer_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="邀请接收截止时间，超时未接受将被自动回收。"
+    )
+    offered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        comment="发出派单邀请的时间。",
+    )
+    accepted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="坐席明确点击接受的时间。"
+    )
+    ended_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="分配结束时间（拒绝、释放、转交或超时回收）。"
+    )
+    end_reason: Mapped[str | None] = mapped_column(
+        String(200), comment="分配结束或转交的原因说明。"
+    )
+    transferred_to_subject_id: Mapped[str | None] = mapped_column(
+        ForeignKey("app.subject.subject_id", ondelete="RESTRICT"),
+        comment="转交目标坐席主体编号（仅 TRANSFERRED 时有值）。",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        comment="记录创建时间。",
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+        comment="记录最后更新时间。",
+    )
+
+
+class DispatchHistoryEventModel(Base):
+    """不可变派单流转历史，只追加不覆盖。"""
+
+    __tablename__ = "dispatch_history_event"
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ('ENQUEUED', 'OFFERED', 'ACCEPTED', 'REJECTED', "
+            "'RELEASED', 'TRANSFERRED', 'RECLAIMED_TIMEOUT', 'CANCELLED')",
+            name="type",
+        ),
+        Index("ix_dispatch_history_conv_created", "conversation_id", "created_at"),
+        {"schema": "app", "comment": "不可变派单流转历史；追加写不覆盖."},
+    )
+
+    event_id: Mapped[str] = mapped_column(
+        String(64), primary_key=True, comment="派单历史事件唯一编号。"
+    )
+    queue_item_id: Mapped[str] = mapped_column(
+        ForeignKey("app.dispatch_queue_item.queue_item_id", ondelete="RESTRICT"),
+        nullable=False,
+        comment="关联队列项编号。",
+    )
+    assignment_id: Mapped[str | None] = mapped_column(
+        ForeignKey("app.dispatch_assignment.assignment_id", ondelete="RESTRICT"),
+        comment="关联分配记录编号（如有）。",
+    )
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("app.conversation.conversation_id", ondelete="RESTRICT"),
+        nullable=False,
+        comment="关联业务会话编号。",
+    )
+    actor_subject_id: Mapped[str] = mapped_column(
+        ForeignKey("app.subject.subject_id", ondelete="RESTRICT"),
+        nullable=False,
+        comment="触发本次状态变迁的操作者主体编号。",
+    )
+    event_type: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        comment="历史事件类型：ENQUEUED/OFFERED/ACCEPTED/REJECTED/RELEASED/TRANSFERRED/RECLAIMED_TIMEOUT/CANCELLED。",
+    )
+    from_status: Mapped[str | None] = mapped_column(String(32), comment="变迁前状态。")
+    to_status: Mapped[str | None] = mapped_column(String(32), comment="变迁后状态。")
+    target_agent_subject_id: Mapped[str | None] = mapped_column(
+        ForeignKey("app.subject.subject_id", ondelete="RESTRICT"),
+        comment="涉及的目标坐席主体编号（派单或转交目标）。",
+    )
+    reason: Mapped[str] = mapped_column(
+        String(200), nullable=False, comment="本次操作或系统回收的原因说明。"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        comment="历史事件追加时间。",
+    )
+
+
+class AuthRefreshSessionModel(Base):
+    """可吊销、支持轮换与复用检测的刷新令牌会话。"""
+
+    __tablename__ = "auth_refresh_session"
+    __table_args__ = (
+        Index("ix_auth_refresh_session_subject_active", "subject_id", "revoked_at"),
+        Index("ix_auth_refresh_session_family", "family_id"),
+        {"schema": "app"},
+    )
+
+    session_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    family_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    subject_id: Mapped[str] = mapped_column(
+        ForeignKey("app.subject.subject_id", ondelete="CASCADE"), nullable=False
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    replaced_by_session_id: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    last_used_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_reason: Mapped[str | None] = mapped_column(String(64))
+
 
 
 apply_model_comments(Base.metadata, "app")

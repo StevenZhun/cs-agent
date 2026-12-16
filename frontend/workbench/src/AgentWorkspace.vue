@@ -5,7 +5,11 @@ import CustomerDetails from './CustomerDetails.vue'
 import StreamingText from './StreamingText.vue'
 import type {
   Conversation,
+  AgentCopilotDraft,
+  AgentDispatchBoard,
+  AgentPresenceStatus,
   ConversationMessage,
+  ConversationDispatchState,
   ConversationSummary,
   ConversationWrapUp,
   CustomerServiceContext,
@@ -35,6 +39,12 @@ const props = defineProps<{
   reviewingRag: boolean
   pendingCustomerIds: string[]
   pendingConversationIds: string[]
+  dispatchBoard: AgentDispatchBoard | null
+  conversationDispatch: ConversationDispatchState | null
+  dispatchBusy: boolean
+  sendingDirectReply: boolean
+  copilotDraft: AgentCopilotDraft | null
+  copilotLoading: boolean
 }>()
 
 const emit = defineEmits<{
@@ -43,10 +53,33 @@ const emit = defineEmits<{
   recommendationAction: [recommendationId: string, action: 'VIEWED' | 'COPIED']
   recommendationFeedback: [recommendationId: string, helpful: boolean]
   createWrapUp: []
+  editWrapUp: [
+    payload: {
+      topic_summary: string
+      resolved_items: string[]
+      unresolved_items: string[]
+      pending_follow_ups: string[]
+    },
+  ]
   confirmWrapUp: []
   sendAssistance: [content: string]
   reviewSop: [payload: SopReview]
   reviewRag: [payload: RagReview]
+  changePresence: [status: AgentPresenceStatus]
+  acceptDispatch: [assignmentId: string]
+  releaseDispatch: [assignmentId: string, reason: string]
+  transferDispatch: [
+    payload: {
+      assignmentId: string
+      targetAgentSubjectId: string
+      reason: string
+    },
+  ]
+  reclaimDispatch: []
+  openDispatchConversation: [customerId: string, conversationId: string]
+  sendDirectReply: [content: string]
+  requestCopilotDraft: []
+  clearCopilotDraft: []
 }>()
 
 const search = ref('')
@@ -55,6 +88,15 @@ const pageSize = 8
 const activePanel = ref('customer')
 const processPanelVisible = ref(false)
 const assistanceDraft = ref('')
+const directReplyDraft = ref('')
+const releaseReason = ref('本次人工服务已完成')
+const transferTarget = ref('')
+const transferReason = ref('转交给更合适的坐席继续处理')
+const wrapUpEditing = ref(false)
+const wrapUpTopicDraft = ref('')
+const wrapUpResolvedDraft = ref('')
+const wrapUpUnresolvedDraft = ref('')
+const wrapUpFollowUpDraft = ref('')
 const identityVerified = ref(false)
 const correctionVisible = ref(false)
 const correctedFields = ref<Record<string, string>>({})
@@ -63,6 +105,91 @@ const ragEditedAnswers = ref<Record<string, string>>({})
 const ragReviewNotes = ref<Record<string, string>>({})
 const reviewClock = ref(Date.now())
 let reviewClockTimer: ReturnType<typeof setInterval> | undefined
+
+const currentActiveAssignment = computed(() => {
+  const assignment = props.conversationDispatch?.current_assignment
+  return assignment?.status === 'ACTIVE' ? assignment : null
+})
+const peerAgents = computed(
+  () =>
+    props.dispatchBoard?.peer_agents.filter(
+      (agent) => agent.status === 'AVAILABLE' && agent.available_slots > 0,
+    ) ?? [],
+)
+
+/** 人工坐席发送的是权威直聊消息；AI 草稿只负责填充输入框。 */
+function submitDirectReply(): void {
+  const content = directReplyDraft.value.trim()
+  if (!content || props.sendingDirectReply) return
+  emit('sendDirectReply', content)
+  directReplyDraft.value = ''
+}
+
+/** 把隔离生成的参考草稿放入输入框，仍需坐席检查后主动发送。 */
+function useCopilotDraft(): void {
+  if (!props.copilotDraft?.draft_text) return
+  directReplyDraft.value = props.copilotDraft.draft_text
+}
+
+/** 释放当前会话时保存原因，便于客户状态与审计事件保持一致。 */
+function submitRelease(): void {
+  if (!currentActiveAssignment.value || !releaseReason.value.trim()) return
+  emit(
+    'releaseDispatch',
+    currentActiveAssignment.value.assignment_id,
+    releaseReason.value.trim(),
+  )
+}
+
+/** 转交只允许选择当前可用且仍有容量的其他坐席。 */
+function submitTransfer(): void {
+  if (
+    !currentActiveAssignment.value ||
+    !transferTarget.value ||
+    !transferReason.value.trim()
+  )
+    return
+  emit('transferDispatch', {
+    assignmentId: currentActiveAssignment.value.assignment_id,
+    targetAgentSubjectId: transferTarget.value,
+    reason: transferReason.value.trim(),
+  })
+}
+
+/** 从当前权威版本初始化编辑区，不复用上一条会话的本地草稿。 */
+function startEditWrapUp(): void {
+  if (!props.wrapUp || props.wrapUp.status === 'CONFIRMED') return
+  wrapUpTopicDraft.value = props.wrapUp.topic_summary
+  wrapUpResolvedDraft.value = (props.wrapUp.resolved_items ?? []).join('\n')
+  wrapUpUnresolvedDraft.value = (props.wrapUp.unresolved_items ?? []).join('\n')
+  wrapUpFollowUpDraft.value = (props.wrapUp.pending_follow_ups ?? []).join('\n')
+  wrapUpEditing.value = true
+}
+
+/** 保存结构化小结字段；每行一项，避免把多个事项压成无法追踪的一段话。 */
+function submitEditWrapUp(): void {
+  const topic = wrapUpTopicDraft.value.trim()
+  if (!topic) return
+  const splitLines = (raw: string) =>
+    raw
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+  emit('editWrapUp', {
+    topic_summary: topic,
+    resolved_items: splitLines(wrapUpResolvedDraft.value),
+    unresolved_items: splitLines(wrapUpUnresolvedDraft.value),
+    pending_follow_ups: splitLines(wrapUpFollowUpDraft.value),
+  })
+  wrapUpEditing.value = false
+}
+
+watch(
+  () => [props.conversation?.conversation_id, props.wrapUp?.version],
+  () => {
+    wrapUpEditing.value = false
+  },
+)
 
 onMounted(() => {
   reviewClockTimer = setInterval(() => {
@@ -1004,6 +1131,194 @@ async function copyRecommendation(recommendation: Recommendation) {
           </div>
         </section>
         <a-tabs v-else v-model:active-key="activePanel" :animation="false">
+          <a-tab-pane key="dispatch" title="人工接待">
+            <div v-if="dispatchBoard" class="wrap-up-panel">
+              <div class="wrap-up-heading">
+                <strong>接待状态</strong>
+                <a-tag
+                  :color="
+                    dispatchBoard.agent.status === 'AVAILABLE'
+                      ? 'green'
+                      : dispatchBoard.agent.status === 'BUSY'
+                        ? 'orange'
+                        : 'gray'
+                  "
+                  >{{ dispatchBoard.agent.agent_code }} ·
+                  {{ dispatchBoard.agent.status }}</a-tag
+                >
+              </div>
+              <p>
+                当前接待 {{ dispatchBoard.agent.active_conversation_count }} /
+                {{ dispatchBoard.agent.max_active_conversations }}，剩余
+                {{ dispatchBoard.agent.available_slots }} 个名额。
+              </p>
+              <a-space wrap>
+                <a-button
+                  size="small"
+                  :loading="dispatchBusy"
+                  @click="$emit('changePresence', 'AVAILABLE')"
+                  >开始接待</a-button
+                >
+                <a-button
+                  size="small"
+                  :loading="dispatchBusy"
+                  @click="$emit('changePresence', 'PAUSED')"
+                  >暂停接待</a-button
+                >
+                <a-button
+                  size="small"
+                  :loading="dispatchBusy"
+                  @click="$emit('reclaimDispatch')"
+                  >回收超时邀请</a-button
+                >
+              </a-space>
+            </div>
+
+            <a-divider>待确认邀请</a-divider>
+            <a-list
+              :data="dispatchBoard?.offered_assignments ?? []"
+              :bordered="false"
+            >
+              <template #item="{ item }">
+                <a-list-item>
+                  <a-list-item-meta
+                    :title="item.customer_display_name ?? item.customer_id"
+                    :description="
+                      item.conversation_title ?? item.conversation_id
+                    "
+                  />
+                  <template #actions>
+                    <a-button
+                      type="primary"
+                      size="small"
+                      :loading="dispatchBusy"
+                      @click="$emit('acceptDispatch', item.assignment_id)"
+                      >接入</a-button
+                    >
+                    <a-button
+                      size="small"
+                      :loading="dispatchBusy"
+                      @click="
+                        $emit(
+                          'releaseDispatch',
+                          item.assignment_id,
+                          '坐席拒绝本次邀请',
+                        )
+                      "
+                      >拒绝</a-button
+                    >
+                  </template>
+                </a-list-item>
+              </template>
+            </a-list>
+            <a-empty
+              v-if="!dispatchBoard?.offered_assignments.length"
+              description="暂无待确认邀请"
+            />
+
+            <a-divider>当前接待</a-divider>
+            <a-list
+              :data="dispatchBoard?.active_assignments ?? []"
+              :bordered="false"
+            >
+              <template #item="{ item }">
+                <a-list-item>
+                  <a-list-item-meta
+                    :title="item.customer_display_name ?? item.customer_id"
+                    :description="
+                      item.conversation_title ?? item.conversation_id
+                    "
+                  />
+                  <template #actions>
+                    <a-button
+                      size="small"
+                      @click="
+                        $emit(
+                          'openDispatchConversation',
+                          item.customer_id,
+                          item.conversation_id,
+                        )
+                      "
+                      >打开</a-button
+                    >
+                  </template>
+                </a-list-item>
+              </template>
+            </a-list>
+
+            <template v-if="currentActiveAssignment">
+              <a-divider>回复当前客户</a-divider>
+              <a-textarea
+                v-model="directReplyDraft"
+                :auto-size="{ minRows: 4, maxRows: 8 }"
+                :max-length="1800"
+                show-word-limit
+                placeholder="输入人工回复；可先生成 AI 参考草稿"
+              />
+              <a-space wrap>
+                <a-button
+                  :loading="copilotLoading"
+                  @click="$emit('requestCopilotDraft')"
+                  >生成参考建议</a-button
+                >
+                <a-button
+                  type="primary"
+                  :loading="sendingDirectReply"
+                  :disabled="!directReplyDraft.trim()"
+                  @click="submitDirectReply"
+                  >发送人工回复</a-button
+                >
+              </a-space>
+              <a-card v-if="copilotDraft" size="small">
+                <strong>AI 参考草稿</strong>
+                <p>{{ copilotDraft.draft_text }}</p>
+                <a-space>
+                  <a-button size="small" @click="useCopilotDraft"
+                    >填入输入框</a-button
+                  >
+                  <a-button size="small" @click="$emit('clearCopilotDraft')"
+                    >清除</a-button
+                  >
+                </a-space>
+              </a-card>
+
+              <a-divider>结束或转交</a-divider>
+              <a-input
+                v-model="releaseReason"
+                :max-length="200"
+                placeholder="结束人工服务的原因"
+              />
+              <a-button
+                :loading="dispatchBusy"
+                :disabled="!releaseReason.trim()"
+                @click="submitRelease"
+                >结束人工服务</a-button
+              >
+              <a-select
+                v-model="transferTarget"
+                allow-clear
+                placeholder="选择可接待的坐席"
+              >
+                <a-option
+                  v-for="agent in peerAgents"
+                  :key="agent.subject_id"
+                  :value="agent.subject_id"
+                  >{{ agent.agent_code }}</a-option
+                >
+              </a-select>
+              <a-input
+                v-model="transferReason"
+                :max-length="200"
+                placeholder="转交原因"
+              />
+              <a-button
+                :loading="dispatchBusy"
+                :disabled="!transferTarget || !transferReason.trim()"
+                @click="submitTransfer"
+                >转交会话</a-button
+              >
+            </template>
+          </a-tab-pane>
           <a-tab-pane key="customer" title="客户资料">
             <CustomerDetails
               :context="context"
@@ -1202,15 +1517,77 @@ async function copyRecommendation(recommendation: Recommendation) {
                 </a-tag>
               </div>
               <template v-if="wrapUp">
-                <p>{{ wrapUp.topic_summary }}</p>
-                <a-button
-                  v-if="wrapUp.status !== 'CONFIRMED'"
-                  type="primary"
-                  size="small"
-                  @click="$emit('confirmWrapUp')"
-                >
-                  确认并结束服务
-                </a-button>
+                <template v-if="wrapUpEditing">
+                  <a-form :model="{}" layout="vertical">
+                    <a-form-item label="主题摘要">
+                      <a-textarea
+                        v-model="wrapUpTopicDraft"
+                        :auto-size="{ minRows: 2, maxRows: 5 }"
+                      />
+                    </a-form-item>
+                    <a-form-item label="已处理事项（每行一条）">
+                      <a-textarea
+                        v-model="wrapUpResolvedDraft"
+                        :auto-size="{ minRows: 2, maxRows: 5 }"
+                      />
+                    </a-form-item>
+                    <a-form-item label="待核实事项（每行一条）">
+                      <a-textarea
+                        v-model="wrapUpUnresolvedDraft"
+                        :auto-size="{ minRows: 2, maxRows: 5 }"
+                      />
+                    </a-form-item>
+                    <a-form-item label="待跟进事项（每行一条）">
+                      <a-textarea
+                        v-model="wrapUpFollowUpDraft"
+                        :auto-size="{ minRows: 2, maxRows: 5 }"
+                      />
+                    </a-form-item>
+                  </a-form>
+                  <a-space>
+                    <a-button
+                      type="primary"
+                      size="small"
+                      :disabled="!wrapUpTopicDraft.trim()"
+                      @click="submitEditWrapUp"
+                      >保存修改</a-button
+                    >
+                    <a-button size="small" @click="wrapUpEditing = false"
+                      >取消</a-button
+                    >
+                  </a-space>
+                </template>
+                <template v-else>
+                  <p>{{ wrapUp.topic_summary }}</p>
+                  <div v-if="wrapUp.resolved_items?.length">
+                    <strong>已处理</strong>
+                    <ul>
+                      <li v-for="item in wrapUp.resolved_items" :key="item">
+                        {{ item }}
+                      </li>
+                    </ul>
+                  </div>
+                  <div v-if="wrapUp.unresolved_items?.length">
+                    <strong>待核实</strong>
+                    <ul>
+                      <li v-for="item in wrapUp.unresolved_items" :key="item">
+                        {{ item }}
+                      </li>
+                    </ul>
+                  </div>
+                  <a-space v-if="wrapUp.status !== 'CONFIRMED'">
+                    <a-button
+                      type="primary"
+                      size="small"
+                      @click="$emit('confirmWrapUp')"
+                    >
+                      确认并结束服务
+                    </a-button>
+                    <a-button size="small" @click="startEditWrapUp"
+                      >编辑补充</a-button
+                    >
+                  </a-space>
+                </template>
               </template>
               <a-button
                 v-else

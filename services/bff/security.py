@@ -49,12 +49,32 @@ class LoginRequest(ContractModel):
 
 
 class LoginResponse(ContractModel):
-    """Short-lived bearer token issued after local credential verification."""
+    """登录后签发的短期访问令牌和可轮换刷新令牌。"""
 
     access_token: str = Field(min_length=1)
     token_type: str = "Bearer"
     expires_in: int = Field(gt=0)
+    refresh_token: str | None = Field(default=None, min_length=1)
+    refresh_expires_in: int | None = Field(default=None, gt=0)
     principal: AuthPrincipal
+
+
+class RefreshRequest(ContractModel):
+    """使用刷新令牌静默换取新的访问令牌和刷新令牌。"""
+
+    refresh_token: SecretStr
+
+
+class LogoutRequest(ContractModel):
+    """退出登录时用于吊销刷新会话家族。"""
+
+    refresh_token: SecretStr | None = None
+
+
+class LogoutResponse(ContractModel):
+    """登出吊销结果。"""
+
+    revoked: bool
 
 
 @dataclass(frozen=True)
@@ -65,12 +85,55 @@ class StoredIdentity:
     password_hash: str | None
     status: str
     roles: frozenset[Role]
+    failed_login_count: int = 0
+    locked_until: datetime | None = None
 
 
 class IdentityRepository(Protocol):
     """Application-owned identity lookup port."""
 
     async def find_by_username(self, username: str) -> StoredIdentity | None: ...
+
+
+class RefreshSessionRepository(Protocol):
+    """刷新令牌持久化端口。"""
+
+    async def issue(
+        self,
+        subject_id: str,
+        *,
+        absolute_ttl: timedelta,
+    ) -> tuple[str, int]: ...
+
+    async def rotate(
+        self,
+        raw_token: str,
+        *,
+        idle_ttl: timedelta,
+    ) -> tuple[str, int, StoredIdentity]: ...
+
+    async def revoke(self, raw_token: str, *, reason: str = "LOGOUT") -> bool: ...
+
+
+def validate_password_strength(password: str) -> None:
+    """要求密码长度为 10 至 128 位，并同时包含大小写字母和数字。"""
+
+    if len(password) < 10 or len(password) > 128:
+        raise AppError(
+            code="PASSWORD_POLICY_VIOLATION",
+            message="密码长度需在 10 到 128 位之间",
+            status_code=400,
+        )
+    if not (
+        any(character.isupper() for character in password)
+        and any(character.islower() for character in password)
+        and any(character.isdigit() for character in password)
+    ):
+        raise AppError(
+            code="PASSWORD_POLICY_VIOLATION",
+            message="密码必须同时包含大写字母、小写字母和数字",
+            status_code=400,
+        )
 
 
 class ScryptPasswordService:
@@ -136,6 +199,8 @@ class BffSecuritySettings(BaseSettings):
     bff_jwt_issuer: str
     bff_jwt_audience: str
     bff_jwt_ttl_seconds: int = Field(ge=60, le=86400)
+    bff_refresh_ttl_seconds: int = Field(default=604800, ge=300, le=2592000)
+    bff_refresh_idle_seconds: int = Field(default=28800, ge=300, le=604800)
 
     @model_validator(mode="after")
     def validate_jwt_secret(self) -> BffSecuritySettings:
@@ -213,20 +278,31 @@ class JwtTokenService:
 
 
 class LocalAuthenticationService:
-    """Verify local course credentials and issue a replaceable JWT session."""
+    """核验本地账号凭证并签发可续期、可吊销的登录会话。"""
+
+    max_failed_attempts = 5
+    lock_duration = timedelta(minutes=15)
 
     def __init__(
         self,
         repository: IdentityRepository,
         passwords: ScryptPasswordService,
         tokens: JwtTokenService,
+        refresh_sessions: RefreshSessionRepository | None = None,
+        *,
+        refresh_ttl_seconds: int = 604800,
+        refresh_idle_seconds: int = 28800,
     ) -> None:
         self._repository = repository
         self._passwords = passwords
         self._tokens = tokens
+        self._refresh_sessions = refresh_sessions
+        self._refresh_ttl = timedelta(seconds=refresh_ttl_seconds)
+        self._refresh_idle = timedelta(seconds=refresh_idle_seconds)
         self._dummy_hash = passwords.hash_password("dummy-password-for-timing-equalization")
 
     async def login(self, request: LoginRequest) -> LoginResponse:
+        now = datetime.now(UTC)
         identity = await self._repository.find_by_username(request.username)
         encoded_hash = (
             identity.password_hash
@@ -236,7 +312,40 @@ class LocalAuthenticationService:
         password_matches = self._passwords.verify_password(
             request.password.get_secret_value(), encoded_hash
         )
-        if identity is None or identity.status != "ACTIVE" or not password_matches:
+        if identity is None:
+            raise AppError(
+                code="AUTH_CREDENTIALS_INVALID",
+                message="用户名或密码错误",
+                status_code=401,
+            )
+        if identity.status == "PENDING_VERIFICATION":
+            raise AppError(
+                code="ACCOUNT_NOT_VERIFIED",
+                message="账号尚未完成注册核验",
+                status_code=403,
+            )
+        if identity.status == "DISABLED":
+            raise AppError(
+                code="ACCOUNT_DISABLED",
+                message="账号已被停用",
+                status_code=403,
+            )
+        if identity.status == "LOCKED" and (
+            identity.locked_until is None or identity.locked_until > now
+        ):
+            raise AppError(
+                code="ACCOUNT_LOCKED",
+                message="账号已锁定，请稍后重试或联系管理员",
+                status_code=423,
+            )
+        if not password_matches:
+            record_failure = getattr(self._repository, "record_login_failure", None)
+            if callable(record_failure):
+                await record_failure(
+                    identity.subject_id,
+                    max_attempts=self.max_failed_attempts,
+                    lock_duration=self.lock_duration,
+                )
             raise AppError(
                 code="AUTH_CREDENTIALS_INVALID",
                 message="用户名或密码错误",
@@ -249,6 +358,10 @@ class LocalAuthenticationService:
                 status_code=403,
             )
 
+        record_success = getattr(self._repository, "record_login_success", None)
+        if callable(record_success):
+            await record_success(identity.subject_id)
+
         principal = AuthPrincipal(
             subject_id=identity.subject_id,
             roles=identity.roles,
@@ -259,10 +372,63 @@ class LocalAuthenticationService:
             roles=principal.roles,
         )
         decoded_principal = self._tokens.decode_access_token(access_token)
+        refresh_token: str | None = None
+        refresh_expires_in: int | None = None
+        if self._refresh_sessions is not None:
+            refresh_token, refresh_expires_in = await self._refresh_sessions.issue(
+                decoded_principal.subject_id,
+                absolute_ttl=self._refresh_ttl,
+            )
         return LoginResponse(
             access_token=access_token,
             expires_in=self._tokens.ttl_seconds,
+            refresh_token=refresh_token,
+            refresh_expires_in=refresh_expires_in,
             principal=decoded_principal,
+        )
+
+    async def refresh(self, request: RefreshRequest) -> LoginResponse:
+        """轮换刷新令牌，并用最新账号状态和角色签发新的短期访问令牌。"""
+
+        if self._refresh_sessions is None:
+            raise AppError(
+                code="AUTH_REFRESH_UNAVAILABLE",
+                message="当前服务未启用会话续期能力",
+                status_code=501,
+            )
+        raw_token = request.refresh_token.get_secret_value().strip()
+        if not raw_token:
+            raise AppError(
+                code="AUTH_REFRESH_INVALID",
+                message="刷新令牌无效，请重新登录",
+                status_code=401,
+            )
+        next_refresh_token, refresh_expires_in, identity = await self._refresh_sessions.rotate(
+            raw_token,
+            idle_ttl=self._refresh_idle,
+        )
+        access_token = self._tokens.issue_access_token(
+            subject_id=identity.subject_id,
+            roles=identity.roles,
+        )
+        return LoginResponse(
+            access_token=access_token,
+            expires_in=self._tokens.ttl_seconds,
+            refresh_token=next_refresh_token,
+            refresh_expires_in=refresh_expires_in,
+            principal=self._tokens.decode_access_token(access_token),
+        )
+
+    async def logout(self, request: LogoutRequest) -> LogoutResponse:
+        """吊销当前刷新令牌所属的整个令牌家族。"""
+
+        if self._refresh_sessions is None or request.refresh_token is None:
+            return LogoutResponse(revoked=False)
+        raw_token = request.refresh_token.get_secret_value().strip()
+        if not raw_token:
+            return LogoutResponse(revoked=False)
+        return LogoutResponse(
+            revoked=await self._refresh_sessions.revoke(raw_token, reason="LOGOUT")
         )
 
 

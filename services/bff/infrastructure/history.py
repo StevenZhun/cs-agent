@@ -15,6 +15,7 @@ from services.bff.infrastructure.models import (
     ChatHistoryMessageModel,
     ConversationModel,
     ConversationThreadMappingModel,
+    DispatchAssignmentModel,
     GraphRunRecordModel,
     ModelCallRecordModel,
     RecommendationRecordModel,
@@ -93,6 +94,21 @@ class SqlAlchemyChatHistoryRepository:
             content=message.content,
             source_ref=f"message:{message.message_id}",
         )
+
+    async def has_active_agent_takeover(
+        self, session: AsyncSession, conversation_id: str
+    ) -> bool:
+        """判断当前会话是否正由真人坐席接管。"""
+
+        assignment_id = await session.scalar(
+            select(DispatchAssignmentModel.assignment_id)
+            .where(
+                DispatchAssignmentModel.conversation_id == conversation_id,
+                DispatchAssignmentModel.status == "ACTIVE",
+            )
+            .limit(1)
+        )
+        return assignment_id is not None
 
     async def lock_active_thread(
         self, session: AsyncSession, *, conversation_id: str, message_id: str
@@ -697,7 +713,12 @@ class SqlAlchemyChatHistoryRepository:
                 ChatHistoryMessageModel,
                 self._assistant_message_id(turn_id, resume.get("decision_id")),
             )
-            if turn.status in {"COMPLETED", "INTERRUPTED"} and assistant is None:
+            handled_by_agent = turn.terminal_reason_code == "AGENT_ACTIVE_TAKEOVER"
+            if (
+                turn.status in {"COMPLETED", "INTERRUPTED"}
+                and assistant is None
+                and not handled_by_agent
+            ):
                 raise ValueError("completed Turn has no assistant message")
             if turn.status not in {"COMPLETED", "INTERRUPTED"} and assistant is not None:
                 raise ValueError("unfinished Turn already has an assistant message")
@@ -776,11 +797,13 @@ class SqlAlchemyChatHistoryRepository:
     ) -> CustomerTurnResult:
         """把应用库记录转换为客户可见结果，并附上可用的真实 Token 汇总。"""
 
+        handled_by_agent = turn.terminal_reason_code == "AGENT_ACTIVE_TAKEOVER"
         return CustomerTurnResult(
             conversation_id=turn.conversation_id,
             turn_id=turn.turn_id,
             customer_message_id=turn.user_message_id,
             status=TurnStatus(turn.status),
+            handled_by_agent=handled_by_agent,
             assistant_message=(
                 ConversationMessage(
                     message_id=assistant.message_id,

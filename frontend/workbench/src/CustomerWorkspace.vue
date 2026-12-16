@@ -16,8 +16,10 @@ import type {
   Conversation,
   ConversationMessage,
   ConversationSummary,
+  ConversationDispatchState,
   CustomerServiceContext,
   CustomerProfile,
+  DispatchPriority,
   ModelSelection,
   ModelSelectionCatalog,
   TurnTokenUsage,
@@ -30,6 +32,8 @@ const props = defineProps<{
   conversation: Conversation | null
   conversations: ConversationSummary[]
   messages: ConversationMessage[]
+  dispatchState: ConversationDispatchState | null
+  dispatchBusy: boolean
   busy: boolean
   sending: boolean
   pending: boolean
@@ -48,9 +52,14 @@ const emit = defineEmits<{
   togglePinned: [conversationId: string, pinned: boolean]
   refreshTurn: []
   deleteConversation: [conversationId: string]
+  enqueueDispatch: [payload: { priority: DispatchPriority; reason: string }]
+  cancelDispatch: [reason: string]
 }>()
 
 const businessVisible = ref(false)
+const dispatchVisible = ref(false)
+const dispatchPriority = ref<DispatchPriority>('NORMAL')
+const dispatchReason = ref('客户请求人工客服')
 const hasAgentReplies = computed(() =>
   props.messages.some((message) => message.role === 'AGENT'),
 )
@@ -58,6 +67,42 @@ const editingConversationId = ref('')
 const titleDraft = ref('')
 const deletingConversation = ref<ConversationSummary | null>(null)
 const collapsedDateGroups = ref<string[]>([])
+
+const activeAssignment = computed(() =>
+  props.dispatchState?.current_assignment?.status === 'ACTIVE'
+    ? props.dispatchState.current_assignment
+    : null,
+)
+const activeQueueItem = computed(() => {
+  const item = props.dispatchState?.queue_item
+  return item && ['WAITING', 'OFFERED', 'ACCEPTED'].includes(item.status)
+    ? item
+    : null
+})
+const dispatchStatusText = computed(() => {
+  if (activeAssignment.value) return '人工坐席服务中'
+  if (activeQueueItem.value?.status === 'OFFERED') return '已派单，等待坐席接入'
+  if (activeQueueItem.value?.status === 'WAITING') {
+    return activeQueueItem.value.queue_position
+      ? `人工排队中（第 ${activeQueueItem.value.queue_position} 位）`
+      : '人工排队中'
+  }
+  return '尚未申请人工服务'
+})
+const dispatchStatusColor = computed(() =>
+  activeAssignment.value ? 'green' : activeQueueItem.value ? 'orange' : 'gray',
+)
+
+/** 提交人工服务请求前要求给出原因，便于坐席了解接入背景。 */
+function submitDispatch(): void {
+  const reason = dispatchReason.value.trim()
+  if (!reason || props.dispatchBusy) return
+  emit('enqueueDispatch', {
+    priority: dispatchPriority.value,
+    reason,
+  })
+  dispatchVisible.value = false
+}
 
 type ConversationDateGroup = {
   key: string
@@ -390,16 +435,49 @@ function isDateGroupCollapsed(groupKey: string): boolean {
             </div>
             <div class="service-fact service-agent-fact">
               <span>人工服务</span>
-              <a-tag
-                :color="hasAgentReplies ? 'arcoblue' : 'gray'"
-                size="small"
-                >{{ hasAgentReplies ? '已有人工意见' : '暂无人工意见' }}</a-tag
-              >
+              <a-tag :color="dispatchStatusColor" size="small">{{
+                dispatchStatusText
+              }}</a-tag>
             </div>
             <div class="service-fact">
               <span>坐席工号</span>
-              <strong class="service-placeholder">等待接入</strong>
+              <strong class="service-placeholder">{{
+                activeAssignment?.agent_code ?? '等待接入'
+              }}</strong>
             </div>
+            <div class="service-fact service-agent-fact">
+              <span>人工意见</span>
+              <a-tag
+                :color="hasAgentReplies ? 'arcoblue' : 'gray'"
+                size="small"
+                >{{ hasAgentReplies ? '已有人工回复' : '暂无人工意见' }}</a-tag
+              >
+            </div>
+            <a-button
+              v-if="
+                conversation.status === 'ACTIVE' &&
+                !activeQueueItem &&
+                !activeAssignment
+              "
+              long
+              type="primary"
+              :loading="dispatchBusy"
+              @click="dispatchVisible = true"
+              >申请人工服务</a-button
+            >
+            <a-popconfirm
+              v-else-if="
+                conversation.status === 'ACTIVE' &&
+                activeQueueItem &&
+                !activeAssignment
+              "
+              content="确定取消当前人工服务排队吗？"
+              position="left"
+              popup-container=".app-shell"
+              @ok="$emit('cancelDispatch', '客户主动取消人工服务排队')"
+            >
+              <a-button long :loading="dispatchBusy">取消人工排队</a-button>
+            </a-popconfirm>
             <a-divider />
             <p class="service-guidance">
               {{
@@ -470,6 +548,35 @@ function isDateGroupCollapsed(groupKey: string): boolean {
       <p v-if="deletingConversation?.status !== 'FINISHED'">
         这条咨询尚未结束，请先结束咨询再删除。
       </p>
+    </a-modal>
+    <a-modal
+      v-model:visible="dispatchVisible"
+      title="申请人工服务"
+      ok-text="提交申请"
+      :ok-loading="dispatchBusy"
+      :ok-button-props="{ disabled: !dispatchReason.trim() }"
+      @ok="submitDispatch"
+    >
+      <a-form
+        :model="{ priority: dispatchPriority, reason: dispatchReason }"
+        layout="vertical"
+      >
+        <a-form-item label="紧急程度">
+          <a-select v-model="dispatchPriority">
+            <a-option value="NORMAL">普通</a-option>
+            <a-option value="HIGH">较急</a-option>
+            <a-option value="URGENT">紧急</a-option>
+          </a-select>
+        </a-form-item>
+        <a-form-item label="需要人工协助的原因">
+          <a-textarea
+            v-model="dispatchReason"
+            :max-length="200"
+            show-word-limit
+            :auto-size="{ minRows: 3, maxRows: 6 }"
+          />
+        </a-form-item>
+      </a-form>
     </a-modal>
     <a-drawer
       v-model:visible="businessVisible"

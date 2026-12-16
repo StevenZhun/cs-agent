@@ -85,6 +85,7 @@ CHECKPOINT_COMMENTS: dict[str, tuple[str, dict[str, str]]] = {
 class GraphRuntime:
     graph: CompiledStateGraph
     checkpointer: AsyncPostgresSaver
+    copilot_graph: CompiledStateGraph | None = None
     semantic_search: SemanticSearch | None = None
     classifier: LlmIntentClassifier | None = None
     rag_retriever: RagRetriever | None = None
@@ -266,6 +267,11 @@ async def open_graph_runtime(
                 await semantic_search.warmup()
             if rag_retriever is not None:
                 await rag_retriever.warmup()
+            business_client = SopBusinessClient(
+                settings.customer_data_url,
+                settings.ai_runtime_internal_token.get_secret_value(),
+                settings.business_tool_timeout_seconds,
+            )
             yield GraphRuntime(
                 graph=build_graph(
                     human_review_enabled=True,
@@ -284,11 +290,34 @@ async def open_graph_runtime(
                     artifact_repository=artifact_repository,
                     tool_artifact_externalize_bytes=(settings.tool_artifact_externalize_bytes),
                     llm_settings=settings,
-                    business_client=SopBusinessClient(
-                        settings.customer_data_url,
-                        settings.ai_runtime_internal_token.get_secret_value(),
-                        settings.business_tool_timeout_seconds,
-                    ),
+                    business_client=business_client,
+                    business_timezone=settings.business_timezone,
+                    rag_retriever=rag_retriever,
+                    rag_enabled=settings.rag_enabled,
+                    grounded_generator=grounded_generator,
+                    faq_reranker=text_reranker,
+                    faq_rerank_min_score=settings.faq_rerank_min_score,
+                    faq_rerank_min_margin=settings.faq_rerank_min_margin,
+                ),
+                copilot_graph=build_graph(
+                    human_review_enabled=False,
+                    rag_review_enabled=False,
+                    checkpointer=None,
+                    active_profile=settings.active_decision_profile,
+                    decision_timeout_ms=settings.decision_timeout_ms,
+                    redis=redis,
+                    semantic_search=semantic_search,
+                    classifier=classifier,
+                    jev_intent_adapter=jev_intent_adapter,
+                    query_rewriter=query_rewriter,
+                    history_recall=history_recall,
+                    context_summarizer=context_summarizer,
+                    context_budget_policy=context_budget_policy,
+                    context_summary_repository=None,
+                    artifact_repository=None,
+                    tool_artifact_externalize_bytes=settings.tool_artifact_externalize_bytes,
+                    llm_settings=settings,
+                    business_client=business_client,
                     business_timezone=settings.business_timezone,
                     rag_retriever=rag_retriever,
                     rag_enabled=settings.rag_enabled,
