@@ -1,4 +1,4 @@
-FROM python:3.12.13-slim
+FROM python:3.12.13-slim AS runtime
 
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1
@@ -14,5 +14,17 @@ COPY services ./services
 COPY shared ./shared
 COPY prompts ./prompts
 
+ENV HF_HUB_OFFLINE=1
 USER 65532:65532
 ENTRYPOINT ["/app/.venv/bin/uvicorn"]
+
+FROM runtime AS bootstrap
+COPY alembic.ini ./
+COPY infra/db/migrations ./infra/db/migrations
+COPY data/knowledge/faq_variants.json ./data/knowledge/faq_variants.json
+COPY scripts/bootstrap ./scripts/bootstrap
+COPY scripts/bootstrap_all.py ./scripts/
+ENTRYPOINT ["/app/.venv/bin/python"]
+CMD ["-m", "scripts.bootstrap_all"]
+
+FROM runtime AS api

@@ -1,0 +1,14 @@
+ARG NGINX_IMAGE=nginx:1.27.5-alpine
+FROM --platform=$BUILDPLATFORM node:22-alpine AS builder
+WORKDIR /app
+COPY frontend/workbench/package.json frontend/workbench/package-lock.json ./
+RUN npm ci
+COPY frontend/workbench/ ./
+RUN npm run build
+
+FROM ${NGINX_IMAGE}
+RUN apk add --no-cache openssl
+COPY infra/docker/nginx/nginx.conf /etc/nginx/templates/nginx.conf.template
+COPY --chmod=755 infra/docker/nginx/local-tls.sh /docker-entrypoint.d/15-local-tls.sh
+COPY --from=builder /app/dist /usr/share/nginx/html
+ENV NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx NGINX_ENVSUBST_FILTER=^NGINX_HTTPS_PORT$ NGINX_HTTPS_PORT=8443
