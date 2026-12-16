@@ -21,7 +21,17 @@ from services.bff.infrastructure.runtime_client import (
 )
 from services.bff.security import AuthPrincipal, ObjectAuthorizationPort
 from services.content.policy_answers import load_policy_answer
-from shared.contracts.conversation import CustomerTurnResult, SendMessageRequest, TurnTokenUsage
+from shared.contracts.conversation import (
+    AgentCopilotDraftRequest,
+    AgentCopilotDraftResponse,
+    AgentCopilotDraftSource,
+    AgentDirectMessageRequest,
+    ConversationMessage,
+    CustomerTurnResult,
+    RealtimeEventType,
+    SendMessageRequest,
+    TurnTokenUsage,
+)
 from shared.contracts.enums import (
     AnswerSourceType,
     ConversationModelProfile,
@@ -223,6 +233,12 @@ class CustomerMessageService:
                 session, conversation_id=conversation_id, message_id=request.message_id
             )
             now = datetime.now(UTC)
+            takeover_checker = getattr(self._repository, "has_active_agent_takeover", None)
+            handled_by_agent = (
+                bool(await takeover_checker(session, conversation_id))
+                if callable(takeover_checker)
+                else False
+            )
             previous_assistant_message = await self._repository.previous_assistant_message(
                 session,
                 conversation_id=conversation_id,
@@ -242,17 +258,34 @@ class CustomerMessageService:
                 conversation_model_profile=request.conversation_model_profile,
                 decision_mode=request.decision_mode,
             )
-            turn = TurnRecord(
-                turn_id=turn_id,
-                conversation_id=conversation_id,
-                thread_id=thread_id,
-                request_id=request_id,
-                trace_id=trace_id,
-                user_message_id=request.message_id,
-                status=TurnStatus.RUNNING,
-                active_run_id=run_id,
-                started_at=now,
-            )
+            if handled_by_agent:
+                # 真人坐席接管期间只落库并通知坐席，AI 不自动抢答或推进流程。
+                turn = TurnRecord(
+                    turn_id=turn_id,
+                    conversation_id=conversation_id,
+                    thread_id=thread_id,
+                    request_id=request_id,
+                    trace_id=trace_id,
+                    user_message_id=request.message_id,
+                    status=TurnStatus.COMPLETED,
+                    terminal_response_path=ResponsePath.HUMAN,
+                    terminal_reason_code="AGENT_ACTIVE_TAKEOVER",
+                    active_run_id=None,
+                    started_at=now,
+                    completed_at=now,
+                )
+            else:
+                turn = TurnRecord(
+                    turn_id=turn_id,
+                    conversation_id=conversation_id,
+                    thread_id=thread_id,
+                    request_id=request_id,
+                    trace_id=trace_id,
+                    user_message_id=request.message_id,
+                    status=TurnStatus.RUNNING,
+                    active_run_id=run_id,
+                    started_at=now,
+                )
             message = ChatHistoryMessage(
                 conversation_id=conversation_id,
                 thread_id=thread_id,
@@ -264,16 +297,17 @@ class CustomerMessageService:
                 trace_id=trace_id,
                 created_at=now,
             )
-            run = GraphRunRecord(
-                run_id=run_id,
-                turn_id=turn_id,
-                thread_id=thread_id,
-                status=RunStatus.RUNNING,
-                decision_profile=DecisionProfile.BASELINE,
-                started_at=now,
-            )
             await self._repository.record_customer_turn(session, turn=turn, message=message)
-            await self._repository.record_initial_run(session, run)
+            if not handled_by_agent:
+                run = GraphRunRecord(
+                    run_id=run_id,
+                    turn_id=turn_id,
+                    thread_id=thread_id,
+                    status=RunStatus.RUNNING,
+                    decision_profile=DecisionProfile.BASELINE,
+                    started_at=now,
+                )
+                await self._repository.record_initial_run(session, run)
             # The idempotency result stores identifiers, not a second copy of raw text.
             return {
                 "conversation_id": accepted.conversation_id,
@@ -454,6 +488,292 @@ class CustomerMessageService:
             )
         return await self._repository.get_conversation_token_usage(conversation_id)
 
+    async def send_agent_direct_message(
+        self,
+        principal: AuthPrincipal,
+        conversation_id: str,
+        payload: AgentDirectMessageRequest,
+        *,
+        idempotency_key: str,
+        request_id: str,
+        trace_id: str,
+    ) -> tuple[ConversationMessage, bool]:
+        """人工坐席在接管期间向客户发送直聊回复，并经输出护栏与幂等事务落库。"""
+
+        from sqlalchemy import select as sa_select
+
+        from services.bff.infrastructure.events import append_event
+        from services.bff.infrastructure.models import (
+            ChatHistoryMessageModel,
+            ConversationModel,
+            ConversationThreadMappingModel,
+            DispatchAssignmentModel,
+            TurnRecordModel,
+        )
+        from services.bff.security import Role, authorize_roles
+
+        authorize_roles(principal, {Role.AGENT, Role.ADMIN})
+        if not await self._authorizer.can_access_conversation(
+            principal.subject_id, conversation_id
+        ):
+            raise AppError(
+                code="OBJECT_ACCESS_DENIED", message="无权访问该会话对象", status_code=403
+            )
+
+        content = payload.content.strip()
+        output_decision = evaluate_output_content(content, decision_id=f"out_ag_{uuid4().hex[:16]}")
+        if output_decision.action is not QualityAction.PASS:
+            raise AppError(
+                code="AGENT_MESSAGE_GUARDRAIL_BLOCKED",
+                message="回复内容触发敏感信息安全护栏（请勿包含密码、验证码或完整身份信息），请修改后再发送。",
+                status_code=422,
+            )
+
+        async def mutation(session: AsyncSession) -> dict[str, object]:
+            now = datetime.now(UTC)
+            conv = await session.scalar(
+                sa_select(ConversationModel)
+                .where(ConversationModel.conversation_id == conversation_id)
+                .with_for_update()
+            )
+            if conv is None:
+                raise AppError(code="CONVERSATION_NOT_FOUND", message="会话不存在", status_code=404)
+            if conv.status != "ACTIVE":
+                raise AppError(
+                    code="CONVERSATION_NOT_ACTIVE",
+                    message="当前会话已结束或待收尾，不能发送新回复",
+                    status_code=409,
+                )
+
+            asgn_stmt = sa_select(DispatchAssignmentModel).where(
+                DispatchAssignmentModel.conversation_id == conversation_id,
+                DispatchAssignmentModel.status == "ACTIVE",
+            )
+            if Role.ADMIN not in principal.roles:
+                asgn_stmt = asgn_stmt.where(
+                    DispatchAssignmentModel.agent_subject_id == principal.subject_id
+                )
+            active_asgn = await session.scalar(asgn_stmt.limit(1))
+            if active_asgn is None:
+                raise AppError(
+                    code="AGENT_TAKEOVER_REQUIRED",
+                    message="请先在派单中心接受该会话的人工接管，再向客户发送直聊回复",
+                    status_code=409,
+                )
+
+            thread_id = await session.scalar(
+                sa_select(ConversationThreadMappingModel.thread_id).where(
+                    ConversationThreadMappingModel.conversation_id == conversation_id
+                )
+            )
+            if thread_id is None:
+                raise ValueError("conversation has no thread mapping")
+
+            latest_turn_id = await session.scalar(
+                sa_select(TurnRecordModel.turn_id)
+                .where(TurnRecordModel.conversation_id == conversation_id)
+                .order_by(TurnRecordModel.started_at.desc())
+                .limit(1)
+            )
+            message_id = f"msg_ag_{uuid4().hex}"
+            if latest_turn_id is None:
+                latest_turn_id = f"turn_{uuid4().hex}"
+                session.add(
+                    TurnRecordModel(
+                        turn_id=latest_turn_id,
+                        conversation_id=conversation_id,
+                        thread_id=thread_id,
+                        request_id=request_id,
+                        trace_id=trace_id,
+                        user_message_id=message_id,
+                        status=TurnStatus.COMPLETED.value,
+                        terminal_response_path=ResponsePath.HUMAN.value,
+                        terminal_reason_code="AGENT_DIRECT_INITIATED",
+                        started_at=now,
+                        completed_at=now,
+                    )
+                )
+                await session.flush()
+
+            session.add(
+                ChatHistoryMessageModel(
+                    message_id=message_id,
+                    conversation_id=conversation_id,
+                    thread_id=thread_id,
+                    turn_id=latest_turn_id,
+                    role=MessageRole.AGENT.value,
+                    content=content,
+                    request_id=request_id,
+                    trace_id=trace_id,
+                    created_at=now,
+                )
+            )
+            conv.updated_at = now
+            await session.flush()
+            await append_event(
+                session,
+                conversation_id=conversation_id,
+                turn_id=latest_turn_id,
+                event_type=RealtimeEventType.MESSAGE_CREATED,
+                payload={
+                    "message_id": message_id,
+                    "role": MessageRole.AGENT.value,
+                    "agent_subject_id": principal.subject_id,
+                },
+            )
+            msg = ConversationMessage(
+                message_id=message_id,
+                conversation_id=conversation_id,
+                turn_id=latest_turn_id,
+                role=MessageRole.AGENT,
+                content=content,
+                created_at=now,
+            )
+            return msg.model_dump(mode="json")
+
+        result = await self._idempotency.execute(
+            subject_id=principal.subject_id,
+            operation=f"AGENT_DIRECT_MESSAGE:{conversation_id}",
+            idempotency_key=idempotency_key,
+            request_payload={"conversation_id": conversation_id, "content": content},
+            response_status=201,
+            mutation=mutation,
+        )
+        return ConversationMessage.model_validate(result.response_body), result.replayed
+
+    async def generate_copilot_draft(
+        self,
+        principal: AuthPrincipal,
+        conversation_id: str,
+        payload: AgentCopilotDraftRequest,
+        *,
+        request_id: str,
+        trace_id: str,
+    ) -> AgentCopilotDraftResponse:
+        """坐席按需生成 AI 参考建议：隔离只读执行，不落聊天表、不推送客户、不推进 SOP。"""
+
+        from sqlalchemy import select as sa_select
+
+        from services.bff.infrastructure.models import ChatHistoryMessageModel
+        from services.bff.security import Role, authorize_roles
+
+        authorize_roles(principal, {Role.AGENT, Role.ADMIN})
+        if not await self._authorizer.can_access_conversation(
+            principal.subject_id, conversation_id
+        ):
+            raise AppError(
+                code="OBJECT_ACCESS_DENIED", message="无权访问该会话对象", status_code=403
+            )
+
+        query_text = (payload.query or "").strip()
+        if not query_text:
+            session_factory = getattr(self._repository, "_session_factory", None)
+            if session_factory is None:
+                raise AppError(
+                    code="COPILOT_QUERY_REQUIRED",
+                    message="未找到可用的客户提问，请传入参考问题文本",
+                    status_code=400,
+                )
+            async with session_factory() as session:
+                latest_q = await session.scalar(
+                    sa_select(ChatHistoryMessageModel.content)
+                    .where(
+                        ChatHistoryMessageModel.conversation_id == conversation_id,
+                        ChatHistoryMessageModel.role == MessageRole.CUSTOMER.value,
+                    )
+                    .order_by(
+                        ChatHistoryMessageModel.created_at.desc(),
+                        ChatHistoryMessageModel.message_id.desc(),
+                    )
+                    .limit(1)
+                )
+            query_text = (latest_q or "").strip()
+        if not query_text:
+            raise AppError(
+                code="COPILOT_NO_CUSTOMER_QUERY",
+                message="当前会话尚无客户提问，无法生成参考建议",
+                status_code=400,
+            )
+
+        # 使用一次性隔离 thread_id 执行只读辅助推理，绝不污染真实会话 checkpoint 或推进 SOP 状态机
+        ephemeral_request = ExecuteGraphTurnRequest(
+            conversation_id=conversation_id,
+            thread_id=f"copilot_{uuid4().hex}",
+            turn_id=f"turn_cop_{uuid4().hex[:16]}",
+            run_id=f"run_cop_{uuid4().hex[:16]}",
+            request_id=request_id,
+            trace_id=trace_id,
+            raw_query=query_text,
+            message_id=f"msg_cop_{uuid4().hex[:16]}",
+        )
+        try:
+            copilot_fn = getattr(self._graph, "execute_copilot", None)
+            if callable(copilot_fn):
+                executed = await copilot_fn(ephemeral_request)
+            else:
+                executed = await self._graph.execute(ephemeral_request)
+        except Exception as cause:
+            logger.warning("Copilot draft generation failed: %s", cause)
+            raise AppError(
+                code="COPILOT_UNAVAILABLE",
+                message="AI 参考建议暂时不可用，请结合已审核知识直接回复客户",
+                status_code=503,
+                retryable=True,
+            ) from cause
+
+        terminal = executed.terminal
+        sources: list[AgentCopilotDraftSource] = []
+        note: str | None = None
+        draft_text = terminal.content
+        path_label = terminal.response_path.value
+
+        if terminal.rag_draft is not None:
+            draft_text = terminal.rag_draft.answer
+            path_label = "RAG"
+            note = "基于已审核知识生成，仅供坐席参考，填入输入框后可编辑再发送。"
+            for cite in terminal.rag_draft.citations:
+                sources.append(
+                    AgentCopilotDraftSource(
+                        source_type="RAG_DOCUMENT",
+                        source_id=cite.document_id,
+                        title=f"{cite.title}（第 {cite.page} 页 · {cite.section_title}）",
+                        excerpt=cite.excerpt[:400],
+                    )
+                )
+        elif terminal.response_path is ResponsePath.FAQ and terminal.faq_resolution is not None:
+            draft_text = terminal.faq_resolution.answer or terminal.content
+            note = "命中已发布 FAQ，填入后可结合客户实际情况补充说明。"
+            if terminal.faq_resolution.faq_item_id:
+                sources.append(
+                    AgentCopilotDraftSource(
+                        source_type="FAQ",
+                        source_id=terminal.faq_resolution.faq_item_id,
+                        title=terminal.faq_resolution.faq_title or "已发布 FAQ",
+                        excerpt=draft_text[:300],
+                    )
+                )
+        elif terminal.response_path in {ResponsePath.SOP, ResponsePath.CLARIFICATION}:
+            path_label = "AGENT_GUIDANCE"
+            draft_text = (
+                "您好，我已接管本次咨询。请补充需要核实或办理的具体信息，"
+                "我会根据现有服务记录为您继续处理。"
+            )
+            note = (
+                "客户问题涉及业务办理或需核实具体条件；人工接管期间 AI 不会自动推进流程，"
+                "请结合客户资料直接沟通，或释放会话以恢复智能流程。"
+            )
+        else:
+            note = "AI 未命中确切依据或触发安全边界，请人工核对后回复。"
+
+        return AgentCopilotDraftResponse(
+            conversation_id=conversation_id,
+            query=query_text,
+            response_path=path_label,
+            draft_text=draft_text,
+            sources=tuple(sources),
+            note=note,
+            generated_at=datetime.now(UTC),
+        )
     async def recover_one(self) -> bool:
         """接管超时 Run；已有结果就补记，未完成则沿用已保存指令和原操作编号恢复。"""
 

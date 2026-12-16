@@ -15,6 +15,9 @@ from services.bff.infrastructure.idempotency import PostgresIdempotencyExecutor
 from services.bff.infrastructure.models import (
     ChatHistoryMessageModel,
     ConversationModel,
+    DispatchAssignmentModel,
+    DispatchHistoryEventModel,
+    DispatchQueueItemModel,
     TurnRecordModel,
 )
 from services.bff.security import (
@@ -279,8 +282,107 @@ class ConversationService:
                     ChatHistoryMessageModel.role == "CUSTOMER",
                 )
             )
+            now = datetime.now(UTC)
             conversation.status = "WRAP_UP" if customer_message_count else "FINISHED"
-            conversation.updated_at = datetime.now(UTC)
+            conversation.assigned_agent_subject_id = None
+            conversation.updated_at = now
+
+            # 客户结束咨询时同步释放派单占用，避免坐席容量被已关闭会话长期占用。
+            open_assignments = (
+                await session.scalars(
+                    select(DispatchAssignmentModel)
+                    .where(
+                        DispatchAssignmentModel.conversation_id == conversation_id,
+                        DispatchAssignmentModel.status.in_(("OFFERED", "ACTIVE")),
+                    )
+                    .with_for_update()
+                )
+            ).all()
+            open_queues = (
+                await session.scalars(
+                    select(DispatchQueueItemModel)
+                    .where(
+                        DispatchQueueItemModel.conversation_id == conversation_id,
+                        DispatchQueueItemModel.status.in_(("WAITING", "OFFERED", "ACCEPTED")),
+                    )
+                    .with_for_update()
+                )
+            ).all()
+            for assignment in open_assignments:
+                previous_status = assignment.status
+                assignment.status = "RELEASED"
+                assignment.ended_at = now
+                assignment.end_reason = "客户主动结束咨询，系统自动结束人工服务"
+                assignment.updated_at = now
+                session.add(
+                    DispatchHistoryEventModel(
+                        event_id=f"dhev_{uuid4().hex[:16]}",
+                        queue_item_id=assignment.queue_item_id,
+                        assignment_id=assignment.assignment_id,
+                        conversation_id=conversation_id,
+                        actor_subject_id=principal.subject_id,
+                        event_type="RELEASED",
+                        from_status=previous_status,
+                        to_status="RELEASED",
+                        reason="客户主动结束咨询，系统自动释放坐席席位",
+                    )
+                )
+                await append_event(
+                    session,
+                    conversation_id=conversation_id,
+                    turn_id=None,
+                    event_type=RealtimeEventType.ASSIGNMENT_RELEASED,
+                    payload={
+                        "queue_item_id": assignment.queue_item_id,
+                        "assignment_id": assignment.assignment_id,
+                        "agent_subject_id": assignment.agent_subject_id,
+                        "event_type": "RELEASED",
+                        "closed_by": "CUSTOMER",
+                    },
+                )
+            for queue_item in open_queues:
+                previous_status = queue_item.status
+                queue_item.status = "CANCELLED"
+                queue_item.current_assignment_id = None
+                queue_item.offer_expires_at = None
+                queue_item.updated_at = now
+                session.add(
+                    DispatchHistoryEventModel(
+                        event_id=f"dhev_{uuid4().hex[:16]}",
+                        queue_item_id=queue_item.queue_item_id,
+                        assignment_id=None,
+                        conversation_id=conversation_id,
+                        actor_subject_id=principal.subject_id,
+                        event_type="CANCELLED",
+                        from_status=previous_status,
+                        to_status="CANCELLED",
+                        reason="客户主动结束咨询，自动结束人工排队",
+                    )
+                )
+            if open_queues and not open_assignments:
+                await append_event(
+                    session,
+                    conversation_id=conversation_id,
+                    turn_id=None,
+                    event_type=RealtimeEventType.QUEUE_STATUS_CHANGED,
+                    payload={
+                        "queue_item_id": open_queues[0].queue_item_id,
+                        "status": "CANCELLED",
+                        "closed_by": "CUSTOMER",
+                    },
+                )
+
+            wrap_up_id: str | None = None
+            if conversation.status == "WRAP_UP":
+                from services.bff.engagement import build_and_persist_rule_wrap_up
+
+                draft = await build_and_persist_rule_wrap_up(
+                    session,
+                    conversation_id,
+                    generated_by="AUTO_ON_FINISH",
+                )
+                if draft is not None:
+                    wrap_up_id = draft.wrap_up_id
             await append_event(
                 session,
                 conversation_id=conversation_id,
@@ -289,6 +391,7 @@ class ConversationService:
                 payload={
                     "status": conversation.status,
                     "closed_by": "CUSTOMER",
+                    **({"wrap_up_id": wrap_up_id} if wrap_up_id else {}),
                 },
             )
             return CreateConversationResponse(

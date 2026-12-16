@@ -1390,6 +1390,7 @@ def build_graph(
     business_client: SopBusinessClient | None = None,
     business_timezone: str = "Asia/Shanghai",
     human_review_enabled: bool = False,
+    rag_review_enabled: bool = True,
     rag_retriever: RagRetriever | None = None,
     rag_enabled: bool = False,
     grounded_generator: GroundedAnswerGenerator | None = None,
@@ -1609,7 +1610,10 @@ def build_graph(
     graph.add_conditional_edges(
         "grounded_answer",
         next_after_grounded_answer,
-        {"await_rag_review": "await_rag_review", "safe_fallback": "safe_fallback"},
+        {
+            "await_rag_review": "await_rag_review" if rag_review_enabled else END,
+            "safe_fallback": "safe_fallback",
+        },
     )
     graph.add_edge("await_rag_review", "apply_rag_review")
     graph.add_conditional_edges(

@@ -19,7 +19,9 @@ from shared.contracts.enums import FactAuthority, FactSourceType, QueryResolutio
 from shared.contracts.query import QueryContext, QueryResolutionResult, ResolvedContextFact
 from shared.contracts.routing import RoutingDecision
 
-TOPIC_ELLIPSIS = re.compile(r"(?:那)?手续费(?:呢|是多少|怎么算)?[?？]?")
+TOPIC_ELLIPSIS = re.compile(
+    r"(?:那)?(?P<fee>费用|收费|价格|服务费)(?:呢|是多少|多少|怎么算|怎么计算)?[?？]?"
+)
 TOPIC_FACT_TTL = timedelta(minutes=30)
 
 # 主题事实用于改写省略表达，不承担答案生成。主题名称来自运行时目录，
@@ -124,7 +126,7 @@ def update_confirmed_topic(
 def derive_query(raw_query: str, facts: list[ResolvedContextFact]) -> QueryContext:
     """生成原文、规范化文本和谨慎的唯一消解结果。
 
-    当前只处理“那手续费呢”这种受控省略句；没有唯一、已确认的主题时
+    费用追问只补充已确认的主题，保留客户询问金额或计算方式的原意。主题不唯一时
     保留原话并标注需澄清，不从最近消息中擅自猜出产品或服务记录。
     """
 
@@ -132,7 +134,7 @@ def derive_query(raw_query: str, facts: list[ResolvedContextFact]) -> QueryConte
     if not normalized:
         raise ValueError("客户问题不能为空白")
     resolution = QueryResolutionResult(status=QueryResolutionStatus.NOT_REQUIRED)
-    if TOPIC_ELLIPSIS.fullmatch(normalized):
+    if followup := TOPIC_ELLIPSIS.fullmatch(normalized):
         topics = [
             fact
             for fact in facts
@@ -162,7 +164,7 @@ def derive_query(raw_query: str, facts: list[ResolvedContextFact]) -> QueryConte
             topic = next(iter(unique_values))
             resolution = QueryResolutionResult(
                 status=QueryResolutionStatus.RESOLVED,
-                resolved_query=f"{topic}的手续费如何计算?",
+                resolved_query=f"{topic}的{normalized.removeprefix('那').removesuffix('?')}?",
                 used_context_refs=tuple(sorted({fact.source_ref for fact in topics})),
                 reason_codes=("CONFIRMED_TOPIC",),
             )
@@ -174,7 +176,7 @@ def derive_query(raw_query: str, facts: list[ResolvedContextFact]) -> QueryConte
                     else QueryResolutionStatus.AMBIGUOUS
                 ),
                 missing_context=("current_topic",) if not topics else (),
-                clarification="请问您想了解哪项业务的手续费？",
+                clarification=f"请问您想了解哪项服务的{followup['fee']}？",
                 reason_codes=("TOPIC_NOT_UNIQUE",),
             )
     effective = resolution.resolved_query or normalized

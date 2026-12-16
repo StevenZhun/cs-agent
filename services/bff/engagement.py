@@ -108,6 +108,187 @@ def wrap_up_contract(row: ConversationWrapUpModel) -> ConversationWrapUp:
     )
 
 
+async def build_and_persist_rule_wrap_up(
+    session: AsyncSession,
+    conversation_id: str,
+    *,
+    generated_by: str = "RULES_V1",
+) -> ConversationWrapUpModel | None:
+    """根据已保存的消息、路由、推荐和人工回复生成可审计的小结草稿。
+
+    规则小结只总结数据库中已经发生的事实，不调用模型补写结论。若同一
+    会话已经有小结则直接复用；没有客户消息时不创建空草稿。
+    """
+
+    existing = await session.scalar(
+        select(ConversationWrapUpModel).where(
+            ConversationWrapUpModel.conversation_id == conversation_id
+        )
+    )
+    if existing is not None:
+        return existing
+
+    messages = (
+        await session.scalars(
+            select(ChatHistoryMessageModel)
+            .where(ChatHistoryMessageModel.conversation_id == conversation_id)
+            .order_by(ChatHistoryMessageModel.created_at, ChatHistoryMessageModel.message_id)
+        )
+    ).all()
+    customer_messages = [message for message in messages if message.role == "CUSTOMER"]
+    if not customer_messages:
+        return None
+    agent_messages = [message for message in messages if message.role == "AGENT"]
+
+    turns = (
+        await session.scalars(
+            select(TurnRecordModel)
+            .where(TurnRecordModel.conversation_id == conversation_id)
+            .order_by(TurnRecordModel.started_at, TurnRecordModel.turn_id)
+        )
+    ).all()
+    turn_by_id = {turn.turn_id: turn for turn in turns}
+
+    recommendation_rows = (
+        await session.scalars(
+            select(RecommendationRecordModel)
+            .where(
+                RecommendationRecordModel.conversation_id == conversation_id,
+                RecommendationRecordModel.status.in_(("RELEASED", "SENT")),
+            )
+            .order_by(RecommendationRecordModel.created_at)
+        )
+    ).all()
+    recommendations = [
+        RecommendationResult.model_validate(row.payload)
+        for row in recommendation_rows
+        if row.payload
+    ]
+    rec_by_turn_id: dict[str, list[RecommendationResult]] = {}
+    for item in recommendations:
+        rec_by_turn_id.setdefault(item.turn_id, []).append(item)
+
+    feedback_rows = (
+        await session.scalars(
+            select(RecommendationFeedbackModel)
+            .where(RecommendationFeedbackModel.conversation_id == conversation_id)
+            .order_by(RecommendationFeedbackModel.created_at)
+        )
+    ).all()
+    latest_feedback = {row.recommendation_id: row for row in feedback_rows}
+    intent_ids = list(
+        dict.fromkeys(
+            intent_id
+            for turn in turns
+            if turn.routing_decision
+            for intent_id in [turn.routing_decision.get("intent_decision", {}).get("intent_id")]
+            if intent_id
+        )
+    )
+
+    resolved_items: list[str] = []
+    unresolved_items: list[str] = []
+    actions_taken: list[str] = []
+    risk_flags: list[str] = []
+    path_tags: list[str] = []
+
+    for item in recommendations:
+        if item.faq_resolution_summary and item.faq_resolution_summary.faq_title:
+            resolved_items.append(item.faq_resolution_summary.faq_title)
+            path_tags.append("FAQ 标准答复")
+            actions_taken.extend(
+                f"FAQ 答案：{source.source_id}@{source.version}"
+                for source in item.answer_sources
+                if source.source_type.value == "FAQ"
+            )
+        elif item.response_path.value == "RAG":
+            titles = list(
+                dict.fromkeys(source.title for source in item.answer_sources if source.title)
+            )
+            resolved_items.append(
+                f"知识检索答复（{'、'.join(titles[:2])}）" if titles else "知识检索答复"
+            )
+            path_tags.append("知识库 RAG")
+            actions_taken.append(
+                f"RAG 证据核对并发送：{titles[0] if titles else item.recommendation_id}"
+            )
+        feedback = latest_feedback.get(item.recommendation_id)
+        if feedback is not None:
+            actions_taken.append(f"坐席反馈：{feedback.adoption_status}")
+
+    agent_answered_turn_ids = {message.turn_id for message in agent_messages}
+    for message in customer_messages:
+        turn = turn_by_id.get(message.turn_id)
+        turn_path = turn.terminal_response_path if turn else None
+        turn_reason = turn.terminal_reason_code if turn else None
+        snippet = message.content.strip().replace("\n", " ")[:48]
+        if turn_reason and ("HIGH_RISK" in turn_reason or "GUARD" in turn_reason):
+            risk_flags.append("客户请求触发安全或合规边界")
+            actions_taken.append(f"安全拦截并留痕：「{snippet}」")
+        elif turn_path == "SOP" and turn and turn.status == "COMPLETED":
+            resolved_items.append(f"流程办理：{snippet}")
+            path_tags.append("SOP 流程")
+            actions_taken.append(f"完成 SOP 轮次：「{snippet}」")
+        elif turn_reason == "AGENT_ACTIVE_TAKEOVER" or message.turn_id in agent_answered_turn_ids:
+            if agent_messages:
+                resolved_items.append(f"人工坐席接待：「{snippet}」")
+                path_tags.append("人工直聊")
+            else:
+                unresolved_items.append(f"人工接管待回复：{snippet}")
+        elif not rec_by_turn_id.get(message.turn_id) and turn_path not in {"FAQ", "RAG", "SOP"}:
+            prefix = "知识边界待核实" if turn_path == "SAFE_FALLBACK" else "待核实"
+            unresolved_items.append(f"{prefix}：{snippet}")
+
+    if agent_messages:
+        actions_taken.append(f"人工坐席回复（共 {len(agent_messages)} 条）")
+    pending_follow_ups = [
+        f"推荐 {item.recommendation_id} 尚未评价"
+        for item in recommendations
+        if item.recommendation_id not in latest_feedback
+    ]
+
+    resolved_items = list(dict.fromkeys(resolved_items))
+    unresolved_items = list(dict.fromkeys(unresolved_items))
+    actions_taken = list(dict.fromkeys(actions_taken))
+    risk_flags = list(dict.fromkeys(risk_flags))
+    path_tags = list(dict.fromkeys(path_tags))
+    first_query = customer_messages[0].content.strip().replace("\n", " ")[:36]
+    if resolved_items:
+        path_description = " / ".join(path_tags[:3])
+        topic_summary = (
+            f"客户咨询「{first_query}」（共 {len(customer_messages)} 轮），"
+            f"已通过 {path_description or '客服流程'} 处理：{'、'.join(resolved_items[:3])}"
+        )
+    elif risk_flags:
+        topic_summary = f"客户咨询「{first_query}」已触发安全边界，等待坐席复核留痕"
+    else:
+        topic_summary = f"客户咨询「{first_query}」尚未完全闭环，等待坐席核实跟进"
+
+    now = datetime.now(UTC)
+    row = ConversationWrapUpModel(
+        wrap_up_id=f"wrap_{uuid4().hex}",
+        conversation_id=conversation_id,
+        version=1,
+        status="DRAFT",
+        topic_summary=topic_summary,
+        intent_ids=intent_ids,
+        resolved_items=resolved_items,
+        unresolved_items=unresolved_items,
+        actions_taken=actions_taken,
+        pending_follow_ups=pending_follow_ups,
+        risk_flags=risk_flags,
+        source_message_ids=[message.message_id for message in messages],
+        source_turn_ids=list(dict.fromkeys(message.turn_id for message in customer_messages)),
+        generated_at=now,
+        generated_by=generated_by,
+        updated_at=now,
+    )
+    session.add(row)
+    await session.flush()
+    await EngagementService._audit(session, row, "CREATE", generated_by)
+    return row
+
+
 class EngagementService:
     """直接在一处完成权限、幂等与应用表写入，不额外拆多层接口。"""
 
@@ -485,116 +666,24 @@ class EngagementService:
                 raise AppError(
                     code="TURN_IN_PROGRESS", message="请等待当前咨询处理结束", status_code=409
                 )
-            messages = (
-                await session.scalars(
-                    select(ChatHistoryMessageModel)
-                    .where(ChatHistoryMessageModel.conversation_id == conversation_id)
-                    .order_by(
-                        ChatHistoryMessageModel.created_at, ChatHistoryMessageModel.message_id
-                    )
+            existing = await session.scalar(
+                select(ConversationWrapUpModel).where(
+                    ConversationWrapUpModel.conversation_id == conversation_id
                 )
-            ).all()
-            customer_messages = [message for message in messages if message.role == "CUSTOMER"]
-            if not customer_messages:
+            )
+            if existing is not None:
+                return wrap_up_contract(existing).model_dump(mode="json")
+            row = await build_and_persist_rule_wrap_up(
+                session, conversation_id, generated_by="RULES_V1"
+            )
+            if row is None:
                 raise AppError(
                     code="WRAP_UP_NO_SOURCES", message="尚无可供核对的客户咨询消息", status_code=409
                 )
-            turns = (
-                await session.scalars(
-                    select(TurnRecordModel)
-                    .where(TurnRecordModel.conversation_id == conversation_id)
-                    .order_by(TurnRecordModel.started_at, TurnRecordModel.turn_id)
-                )
-            ).all()
-            recommendation_rows = (
-                await session.scalars(
-                    select(RecommendationRecordModel)
-                    .where(
-                        RecommendationRecordModel.conversation_id == conversation_id,
-                        RecommendationRecordModel.status.in_(("RELEASED", "SENT")),
-                    )
-                    .order_by(RecommendationRecordModel.created_at)
-                )
-            ).all()
-            recommendations = [
-                RecommendationResult.model_validate(row.payload)
-                for row in recommendation_rows
-                if row.payload
-            ]
-            feedback_rows = (
-                await session.scalars(
-                    select(RecommendationFeedbackModel)
-                    .where(RecommendationFeedbackModel.conversation_id == conversation_id)
-                    .order_by(RecommendationFeedbackModel.created_at)
-                )
-            ).all()
-            latest_feedback = {row.recommendation_id: row for row in feedback_rows}
-            recommended_turn_ids = {item.turn_id for item in recommendations}
-            intent_ids = list(
-                dict.fromkeys(
-                    intent_id
-                    for turn in turns
-                    if turn.routing_decision
-                    for intent_id in [
-                        turn.routing_decision.get("intent_decision", {}).get("intent_id")
-                    ]
-                    if intent_id
-                )
-            )
-            resolved_items = [
-                item.faq_resolution_summary.faq_title
-                for item in recommendations
-                if item.faq_resolution_summary and item.faq_resolution_summary.faq_title
-            ]
-            unresolved_items = [
-                f"待核实：{message.content[:80]}"
-                for message in customer_messages
-                if message.turn_id not in recommended_turn_ids
-            ]
-            actions_taken = [
-                f"FAQ 固定答案：{source.source_id}@{source.version}"
-                for item in recommendations
-                for source in item.answer_sources
-                if source.source_type.value == "FAQ"
-            ]
-            actions_taken.extend(
-                f"坐席反馈：{latest_feedback[item.recommendation_id].adoption_status}"
-                for item in recommendations
-                if item.recommendation_id in latest_feedback
-            )
-            pending_follow_ups = [
-                f"推荐 {item.recommendation_id} 尚未评价"
-                for item in recommendations
-                if item.recommendation_id not in latest_feedback
-            ]
             now = datetime.now(UTC)
-            row = ConversationWrapUpModel(
-                wrap_up_id=f"wrap_{uuid4().hex}",
-                conversation_id=conversation_id,
-                version=1,
-                status="DRAFT",
-                topic_summary=(
-                    "、".join(resolved_items[:3]) if resolved_items else "客户咨询待坐席核实"
-                ),
-                intent_ids=intent_ids,
-                resolved_items=resolved_items,
-                unresolved_items=unresolved_items or [],
-                actions_taken=actions_taken,
-                pending_follow_ups=pending_follow_ups,
-                risk_flags=[],
-                source_message_ids=[message.message_id for message in messages],
-                source_turn_ids=list(
-                    dict.fromkeys(message.turn_id for message in customer_messages)
-                ),
-                generated_at=now,
-                generated_by="RULES_V1",
-                updated_at=now,
-            )
-            session.add(row)
             conversation.status = "WRAP_UP"
             conversation.updated_at = now
             await session.flush()
-            await self._audit(session, row, "CREATE", "RULES_V1")
             await append_event(
                 session,
                 conversation_id=conversation_id,

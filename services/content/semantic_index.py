@@ -9,7 +9,7 @@ from pymilvus import DataType, MilvusClient
 
 from shared.semantic_embedding import EmbeddingProfile
 
-# 显式固定索引参数，便于课堂复现和不同索引方案的公平对比。
+# 固定索引构建参数，确保不同环境使用相同的索引配置。
 VECTOR_INDEX_TYPE = "HNSW"
 HNSW_M = 16
 HNSW_EF_CONSTRUCTION = 200

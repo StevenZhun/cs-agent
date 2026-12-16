@@ -113,3 +113,21 @@ async def inspect_graph_turn(
         return await app.state.turn_processor.inspect(payload)
     except RuntimeTurnError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+
+
+@app.post(
+    "/internal/v1/copilot/draft",
+    response_model=ExecuteGraphTurnResponse,
+    tags=["internal"],
+)
+async def execute_copilot_draft(
+    payload: ExecuteGraphTurnRequest,
+    internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
+) -> ExecuteGraphTurnResponse:
+    """在隔离状态中生成坐席参考草稿，不写正式会话 checkpoint。"""
+
+    require_internal_token(internal_token)
+    try:
+        return await app.state.turn_processor.execute_copilot(payload)
+    except RuntimeTurnError as error:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error

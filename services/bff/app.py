@@ -1,19 +1,24 @@
 """BFF HTTP 入口：应用写入、授权读取和可补发事件。"""
 
 import asyncio
+import hashlib
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from typing import Annotated, cast
 
 from fastapi import Depends, FastAPI, Header, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials
 from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
+from services.bff.accounts import CustomerAccountService
+from services.bff.admin import AdminGovernanceService
 from services.bff.conversations import ConversationService
 from services.bff.diagnostics import DiagnosticsService
+from services.bff.dispatch import DispatchService
 from services.bff.engagement import (
     ConfirmWrapUpRequest,
     EditWrapUpRequest,
@@ -36,6 +41,7 @@ from services.bff.infrastructure.repositories import (
     SqlAlchemyConversationRepository,
     SqlAlchemyIdentityRepository,
     SqlAlchemyObjectAuthorizer,
+    SqlAlchemyRefreshSessionRepository,
 )
 from services.bff.infrastructure.runtime_client import AiRuntimeClient
 from services.bff.messages import CustomerMessageService
@@ -48,10 +54,14 @@ from services.bff.security import (
     LocalAuthenticationService,
     LoginRequest,
     LoginResponse,
+    LogoutRequest,
+    LogoutResponse,
+    RefreshRequest,
     Role,
     ScryptPasswordService,
     authorize_customer,
     authorize_roles,
+    bearer,
     get_current_principal,
 )
 from services.bff.sop_assistance import SopAssistanceService
@@ -60,9 +70,27 @@ from services.bff.sop_assistance import SopAssistanceService
 # customer-owned records through the service boundary, not through this import.
 from services.customer_data.infrastructure import models as customer_data_models  # noqa: F401
 from services.quality.governance import CandidateGovernanceService
+from shared.contracts.account import (
+    AccountProfileResponse,
+    AccountStatus,
+    AccountVerificationRequest,
+    AccountVerificationResponse,
+    AdminAuditEventListResponse,
+    AdminPlatformOverviewResponse,
+    AdminSubjectListResponse,
+    AdminSubjectSummary,
+    AdminUpdateSubjectStatusRequest,
+    ChangePasswordRequest,
+    ChangePasswordResponse,
+    CustomerRegistrationRequest,
+    CustomerRegistrationResponse,
+)
 from shared.contracts.business import CustomerProfile, CustomerServiceContext
 from shared.contracts.common import ApiResponse, ResponseMeta
 from shared.contracts.conversation import (
+    AgentCopilotDraftRequest,
+    AgentCopilotDraftResponse,
+    AgentDirectMessageRequest,
     ConversationMessage,
     ConversationSummary,
     CreateConversationRequest,
@@ -76,6 +104,17 @@ from shared.contracts.conversation import (
     SendMessageRequest,
     TurnTokenUsage,
     UpdateConversationPinRequest,
+)
+from shared.contracts.dispatch import (
+    AgentDispatchBoardResponse,
+    AgentPresenceProfile,
+    ConversationDispatchStateResponse,
+    DispatchAssignmentView,
+    DispatchReclaimResult,
+    DispatchRejectOrReleaseRequest,
+    DispatchTransferRequest,
+    EnqueueDispatchRequest,
+    UpdateAgentPresenceRequest,
 )
 from shared.contracts.enums import (
     ConversationModelProfile,
@@ -125,14 +164,19 @@ install_error_handlers(app)
 
 app.state.database_engine = create_bff_engine(settings.database_url)
 session_factory = create_session_factory(app.state.database_engine)
-app.state.token_service = JwtTokenService(BffSecuritySettings())
+security_settings = BffSecuritySettings()
+app.state.token_service = JwtTokenService(security_settings)
 app.state.password_service = ScryptPasswordService()
 app.state.object_authorizer = SqlAlchemyObjectAuthorizer(session_factory)
 app.state.customer_data_client = CustomerDataClient(settings.customer_data_url)
+app.state.refresh_session_repository = SqlAlchemyRefreshSessionRepository(session_factory)
 app.state.authentication_service = LocalAuthenticationService(
     SqlAlchemyIdentityRepository(session_factory),
     app.state.password_service,
     app.state.token_service,
+    app.state.refresh_session_repository,
+    refresh_ttl_seconds=security_settings.bff_refresh_ttl_seconds,
+    refresh_idle_seconds=security_settings.bff_refresh_idle_seconds,
 )
 app.state.conversation_repository = SqlAlchemyConversationRepository(session_factory)
 app.state.conversation_service = ConversationService(
@@ -177,6 +221,22 @@ app.state.engagement_service = EngagementService(
 app.state.diagnostics_service = DiagnosticsService(
     session_factory,
     app.state.object_authorizer,
+)
+app.state.dispatch_service = DispatchService(
+    session_factory,
+    app.state.object_authorizer,
+    PostgresIdempotencyExecutor(session_factory),
+)
+app.state.customer_account_service = CustomerAccountService(
+    session_factory,
+    app.state.password_service,
+    PostgresIdempotencyExecutor(session_factory),
+    app_env=settings.app_env,
+)
+app.state.admin_governance_service = AdminGovernanceService(
+    session_factory,
+    PostgresIdempotencyExecutor(session_factory),
+    app.state.sop_redis,
 )
 app.state.candidate_governance_service = CandidateGovernanceService(session_factory)
 
@@ -372,9 +432,54 @@ async def register_quality_candidate_release(
 
 @app.post("/api/v2/auth/login", response_model=LoginResponse, tags=["session"])
 async def login(credentials: LoginRequest) -> LoginResponse:
-    """Exchange a local application account for a short-lived bearer token."""
+    """使用本地应用账号换取短期访问令牌和可轮换刷新令牌。"""
 
-    return await app.state.authentication_service.login(credentials)
+    result = await app.state.authentication_service.login(credentials)
+    if Role.AGENT in result.principal.roles:
+        with suppress(Exception):
+            await app.state.dispatch_service.mark_agent_online_on_login(result.principal.subject_id)
+    return result
+
+
+@app.post("/api/v2/auth/refresh", response_model=LoginResponse, tags=["session"])
+async def refresh_session(payload: RefreshRequest) -> LoginResponse:
+    """轮换刷新令牌并签发新的短期访问令牌。"""
+
+    return await app.state.authentication_service.refresh(payload)
+
+
+@app.post("/api/v2/auth/logout", response_model=LogoutResponse, tags=["session"])
+async def logout_session(
+    payload: LogoutRequest,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)] = None,
+) -> LogoutResponse:
+    """吊销刷新会话；坐席退出时同步变更接待状态。"""
+
+    subject_id: str | None = None
+    if credentials is not None and credentials.credentials:
+        try:
+            subject_id = app.state.token_service.decode_access_token(
+                credentials.credentials
+            ).subject_id
+        except AppError:
+            subject_id = None
+    if subject_id is None and payload.refresh_token is not None:
+        raw_token = payload.refresh_token.get_secret_value().strip()
+        if raw_token:
+            from services.bff.infrastructure.models import AuthRefreshSessionModel
+
+            async with session_factory() as session:
+                subject_id = await session.scalar(
+                    select(AuthRefreshSessionModel.subject_id).where(
+                        AuthRefreshSessionModel.token_hash
+                        == hashlib.sha256(raw_token.encode()).hexdigest()
+                    )
+                )
+    result = await app.state.authentication_service.logout(payload)
+    if subject_id:
+        with suppress(Exception):
+            await app.state.dispatch_service.mark_agent_offline_on_logout(subject_id)
+    return result
 
 
 @app.get("/api/v2/session", response_model=AuthPrincipal, tags=["session"])
@@ -690,6 +795,67 @@ async def send_customer_message(
     if result.status is TurnStatus.COMPLETED:
         response.status_code = status.HTTP_200_OK
     return ApiResponse(data=result, meta=response_meta(request))
+
+
+@app.post(
+    "/api/v2/conversations/{conversation_id}/agent/messages",
+    response_model=ApiResponse[ConversationMessage],
+    status_code=status.HTTP_201_CREATED,
+    tags=["agent"],
+)
+async def send_agent_direct_message(
+    conversation_id: str,
+    payload: AgentDirectMessageRequest,
+    request: Request,
+    response: Response,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
+    message_service: Annotated[CustomerMessageService, Depends(get_customer_message_service)],
+    idempotency_key: Annotated[
+        str,
+        Header(
+            alias="Idempotency-Key",
+            min_length=1,
+            max_length=128,
+            pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+        ),
+    ],
+) -> ApiResponse[ConversationMessage]:
+    """人工坐席在接管期间向客户发送直聊消息。"""
+
+    message, replayed = await message_service.send_agent_direct_message(
+        principal,
+        conversation_id,
+        payload,
+        idempotency_key=idempotency_key,
+        request_id=request.state.request_id,
+        trace_id=request.state.trace_id,
+    )
+    response.headers["Idempotency-Replayed"] = str(replayed).lower()
+    return ApiResponse(data=message, meta=response_meta(request))
+
+
+@app.post(
+    "/api/v2/conversations/{conversation_id}/agent/assist-draft",
+    response_model=ApiResponse[AgentCopilotDraftResponse],
+    tags=["agent"],
+)
+async def generate_agent_copilot_draft(
+    conversation_id: str,
+    payload: AgentCopilotDraftRequest,
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
+    message_service: Annotated[CustomerMessageService, Depends(get_customer_message_service)],
+) -> ApiResponse[AgentCopilotDraftResponse]:
+    """在隔离状态中生成仅供坐席编辑参考的 AI 草稿。"""
+
+    draft = await message_service.generate_copilot_draft(
+        principal,
+        conversation_id,
+        payload,
+        request_id=request.state.request_id,
+        trace_id=request.state.trace_id,
+    )
+    return ApiResponse(data=draft, meta=response_meta(request))
 
 
 @app.get(
@@ -1099,6 +1265,379 @@ async def process_sop_review(
         messages=app.state.customer_message_service,
     )
     response.headers["Idempotency-Replayed"] = str(replayed).lower()
+    return ApiResponse(data=data, meta=response_meta(request))
+
+
+
+# 客户账号生命周期与管理员治理。
+
+
+@app.post(
+    "/api/v2/auth/register",
+    response_model=ApiResponse[CustomerRegistrationResponse],
+    status_code=status.HTTP_201_CREATED,
+    tags=["session"],
+)
+async def register_customer_account(
+    payload: CustomerRegistrationRequest,
+    request: Request,
+    response: Response,
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)],
+) -> ApiResponse[CustomerRegistrationResponse]:
+    """服务端匹配既有客户资料并创建待核验账号。"""
+
+    data, replayed = await app.state.customer_account_service.register_customer(
+        payload,
+        idempotency_key=idempotency_key,
+    )
+    response.headers["Idempotency-Replayed"] = "true" if replayed else "false"
+    return ApiResponse(data=data, meta=response_meta(request))
+
+
+@app.post(
+    "/api/v2/auth/verify",
+    response_model=ApiResponse[AccountVerificationResponse],
+    tags=["session"],
+)
+async def verify_customer_account(
+    payload: AccountVerificationRequest,
+    request: Request,
+    response: Response,
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)],
+) -> ApiResponse[AccountVerificationResponse]:
+    """提交验证码并激活客户账号及其客户资料绑定。"""
+
+    data, replayed = await app.state.customer_account_service.verify_registration(
+        payload,
+        idempotency_key=idempotency_key,
+    )
+    response.headers["Idempotency-Replayed"] = "true" if replayed else "false"
+    return ApiResponse(data=data, meta=response_meta(request))
+
+
+@app.get(
+    "/api/v2/auth/me",
+    response_model=ApiResponse[AccountProfileResponse],
+    tags=["session"],
+)
+async def get_account_profile(
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
+) -> ApiResponse[AccountProfileResponse]:
+    """返回当前账号状态、角色和有效客户绑定。"""
+
+    data = await app.state.customer_account_service.get_profile(principal)
+    return ApiResponse(data=data, meta=response_meta(request))
+
+
+@app.post(
+    "/api/v2/auth/change-password",
+    response_model=ApiResponse[ChangePasswordResponse],
+    tags=["session"],
+)
+async def change_account_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
+) -> ApiResponse[ChangePasswordResponse]:
+    """核验当前密码后更新当前账号的密码摘要。"""
+
+    data = await app.state.customer_account_service.change_password(principal, payload)
+    return ApiResponse(data=data, meta=response_meta(request))
+
+
+@app.get(
+    "/api/v2/admin/overview",
+    response_model=ApiResponse[AdminPlatformOverviewResponse],
+    tags=["admin"],
+)
+async def get_admin_platform_overview(
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
+) -> ApiResponse[AdminPlatformOverviewResponse]:
+    """返回账号统计、审计计数和当前活动发布指针的只读概览。"""
+
+    data = await app.state.admin_governance_service.get_overview(principal)
+    return ApiResponse(data=data, meta=response_meta(request))
+
+
+@app.get(
+    "/api/v2/admin/subjects",
+    response_model=ApiResponse[AdminSubjectListResponse],
+    tags=["admin"],
+)
+async def list_admin_subjects(
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
+    account_status: Annotated[AccountStatus | None, Query(alias="status")] = None,
+    subject_type: Annotated[str | None, Query(max_length=16)] = None,
+    q: Annotated[str | None, Query(max_length=64)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> ApiResponse[AdminSubjectListResponse]:
+    """分页读取账号列表，不返回密码摘要。"""
+
+    data = await app.state.admin_governance_service.list_subjects(
+        principal,
+        status=account_status,
+        subject_type=subject_type,
+        query=q,
+        limit=limit,
+        offset=offset,
+    )
+    return ApiResponse(data=data, meta=response_meta(request))
+
+
+@app.post(
+    "/api/v2/admin/subjects/{subject_id}/status",
+    response_model=ApiResponse[AdminSubjectSummary],
+    tags=["admin"],
+)
+async def update_admin_subject_status(
+    subject_id: str,
+    payload: AdminUpdateSubjectStatusRequest,
+    request: Request,
+    response: Response,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)],
+) -> ApiResponse[AdminSubjectSummary]:
+    """以幂等和审计方式锁定、解锁、停用或启用账号。"""
+
+    data, replayed = await app.state.admin_governance_service.update_subject_status(
+        principal,
+        subject_id,
+        payload,
+        idempotency_key=idempotency_key,
+        request_id=request.state.request_id,
+    )
+    response.headers["Idempotency-Replayed"] = "true" if replayed else "false"
+    return ApiResponse(data=data, meta=response_meta(request))
+
+
+@app.get(
+    "/api/v2/admin/audit-events",
+    response_model=ApiResponse[AdminAuditEventListResponse],
+    tags=["admin"],
+)
+async def list_admin_audit_events(
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
+    actor_subject_id: Annotated[str | None, Query(max_length=64)] = None,
+    action: Annotated[str | None, Query(max_length=64)] = None,
+    target_type: Annotated[str | None, Query(max_length=32)] = None,
+    target_id: Annotated[str | None, Query(max_length=128)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> ApiResponse[AdminAuditEventListResponse]:
+    """分页读取不可变管理员审计日志。"""
+
+    data = await app.state.admin_governance_service.list_audit_events(
+        principal,
+        actor_subject_id=actor_subject_id,
+        action=action,
+        target_type=target_type,
+        target_id=target_id,
+        limit=limit,
+        offset=offset,
+    )
+    return ApiResponse(data=data, meta=response_meta(request))
+
+
+# 派单、排队、坐席在线状态与接待容量。
+
+
+@app.get(
+    "/api/v2/dispatch/agent/board",
+    response_model=ApiResponse[AgentDispatchBoardResponse],
+    tags=["dispatch"],
+)
+async def get_agent_dispatch_board(
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
+) -> ApiResponse[AgentDispatchBoardResponse]:
+    """坐席查看自身在线状态、接待容量占用、待接收邀请与当前等待队列。"""
+
+    data = await app.state.dispatch_service.get_agent_board(principal)
+    return ApiResponse(data=data, meta=response_meta(request))
+
+
+@app.put(
+    "/api/v2/dispatch/agents/{subject_id}/presence",
+    response_model=ApiResponse[AgentPresenceProfile],
+    tags=["dispatch"],
+)
+async def update_agent_dispatch_presence(
+    subject_id: str,
+    payload: UpdateAgentPresenceRequest,
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
+) -> ApiResponse[AgentPresenceProfile]:
+    """坐席更新自己的在线状态。"""
+
+    data = await app.state.dispatch_service.update_agent_presence(
+        principal,
+        subject_id,
+        payload,
+        request_id=request.state.request_id,
+    )
+    return ApiResponse(data=data, meta=response_meta(request))
+
+
+@app.post(
+    "/api/v2/conversations/{conversation_id}/dispatch/enqueue",
+    response_model=ApiResponse[ConversationDispatchStateResponse],
+    status_code=status.HTTP_201_CREATED,
+    tags=["dispatch"],
+)
+async def enqueue_conversation_dispatch(
+    conversation_id: str,
+    payload: EnqueueDispatchRequest,
+    request: Request,
+    response: Response,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)],
+) -> ApiResponse[ConversationDispatchStateResponse]:
+    """会话进入人工派单队列（幂等），存在可用且未满容量坐席时立即发出 OFFERED 邀请。"""
+
+    data, replayed = await app.state.dispatch_service.enqueue_conversation(
+        principal,
+        conversation_id,
+        payload,
+        idempotency_key=idempotency_key,
+    )
+    response.headers["Idempotency-Replayed"] = "true" if replayed else "false"
+    return ApiResponse(data=data, meta=response_meta(request))
+
+
+@app.get(
+    "/api/v2/conversations/{conversation_id}/dispatch",
+    response_model=ApiResponse[ConversationDispatchStateResponse],
+    tags=["dispatch"],
+)
+async def get_conversation_dispatch_state(
+    conversation_id: str,
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
+) -> ApiResponse[ConversationDispatchStateResponse]:
+    """查询授权会话的排队位次、当前坐席分配与不可变流转历史。"""
+
+    data = await app.state.dispatch_service.get_conversation_dispatch_state(
+        principal, conversation_id
+    )
+    return ApiResponse(data=data, meta=response_meta(request))
+
+
+@app.post(
+    "/api/v2/conversations/{conversation_id}/dispatch/cancel",
+    response_model=ApiResponse[ConversationDispatchStateResponse],
+    tags=["dispatch"],
+)
+async def cancel_conversation_dispatch(
+    conversation_id: str,
+    payload: DispatchRejectOrReleaseRequest,
+    request: Request,
+    response: Response,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)],
+) -> ApiResponse[ConversationDispatchStateResponse]:
+    """客户取消尚未接管的排队项（幂等）。"""
+
+    data, replayed = await app.state.dispatch_service.cancel_queue(
+        principal,
+        conversation_id,
+        payload,
+        idempotency_key=idempotency_key,
+    )
+    response.headers["Idempotency-Replayed"] = "true" if replayed else "false"
+    return ApiResponse(data=data, meta=response_meta(request))
+
+
+@app.post(
+    "/api/v2/dispatch/assignments/{assignment_id}/accept",
+    response_model=ApiResponse[DispatchAssignmentView],
+    tags=["dispatch"],
+)
+async def accept_dispatch_assignment(
+    assignment_id: str,
+    request: Request,
+    response: Response,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)],
+) -> ApiResponse[DispatchAssignmentView]:
+    """坐席明确接受 OFFERED 派单邀请并进入 ACTIVE 服务状态（行锁防超额与双接单）。"""
+
+    data, replayed = await app.state.dispatch_service.accept_assignment(
+        principal,
+        assignment_id,
+        idempotency_key=idempotency_key,
+    )
+    response.headers["Idempotency-Replayed"] = "true" if replayed else "false"
+    return ApiResponse(data=data, meta=response_meta(request))
+
+
+@app.post(
+    "/api/v2/dispatch/assignments/{assignment_id}/release",
+    response_model=ApiResponse[ConversationDispatchStateResponse],
+    tags=["dispatch"],
+)
+async def release_dispatch_assignment(
+    assignment_id: str,
+    payload: DispatchRejectOrReleaseRequest,
+    request: Request,
+    response: Response,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)],
+) -> ApiResponse[ConversationDispatchStateResponse]:
+    """坐席拒绝待接邀请并重派，或释放已接管会话且不再回到队列。"""
+
+    data, replayed = await app.state.dispatch_service.reject_or_release_assignment(
+        principal,
+        assignment_id,
+        payload,
+        idempotency_key=idempotency_key,
+    )
+    response.headers["Idempotency-Replayed"] = "true" if replayed else "false"
+    return ApiResponse(data=data, meta=response_meta(request))
+
+
+@app.post(
+    "/api/v2/dispatch/assignments/{assignment_id}/transfer",
+    response_model=ApiResponse[ConversationDispatchStateResponse],
+    tags=["dispatch"],
+)
+async def transfer_dispatch_assignment(
+    assignment_id: str,
+    payload: DispatchTransferRequest,
+    request: Request,
+    response: Response,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)],
+) -> ApiResponse[ConversationDispatchStateResponse]:
+    """坐席将 ACTIVE 会话转交给另一位可用坐席，保留完整转交历史。"""
+
+    data, replayed = await app.state.dispatch_service.transfer_assignment(
+        principal,
+        assignment_id,
+        payload,
+        idempotency_key=idempotency_key,
+    )
+    response.headers["Idempotency-Replayed"] = "true" if replayed else "false"
+    return ApiResponse(data=data, meta=response_meta(request))
+
+
+@app.post(
+    "/api/v2/dispatch/reclaim-expired",
+    response_model=ApiResponse[DispatchReclaimResult],
+    tags=["dispatch"],
+)
+async def reclaim_expired_dispatch_offers(
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> ApiResponse[DispatchReclaimResult]:
+    """回收已超过接收时限的 OFFERED 邀请回队列，并尝试自动重派给下一位可用坐席。"""
+
+    data = await app.state.dispatch_service.reclaim_expired_offers(principal, limit=limit)
     return ApiResponse(data=data, meta=response_meta(request))
 
 

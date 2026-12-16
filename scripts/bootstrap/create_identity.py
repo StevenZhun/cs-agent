@@ -16,7 +16,7 @@ from services.bff.infrastructure.models import (
     SubjectModel,
     SubjectRoleModel,
 )
-from services.bff.security import ScryptPasswordService
+from services.bff.security import ScryptPasswordService, validate_password_strength
 from shared.web.settings import ServiceSettings
 
 
@@ -53,6 +53,10 @@ async def create_identity(args: argparse.Namespace, password: str) -> None:
                 username=args.username,
                 password_hash=ScryptPasswordService().hash_password(password),
                 status="ACTIVE",
+                failed_login_count=0,
+                locked_until=None,
+                verified_at=func.now(),
+                disabled_at=None,
             )
             await connection.execute(
                 subject_insert.on_conflict_do_update(
@@ -62,6 +66,10 @@ async def create_identity(args: argparse.Namespace, password: str) -> None:
                         "username": subject_insert.excluded.username,
                         "password_hash": subject_insert.excluded.password_hash,
                         "status": subject_insert.excluded.status,
+                        "failed_login_count": 0,
+                        "locked_until": None,
+                        "verified_at": func.now(),
+                        "disabled_at": None,
                         "updated_at": func.now(),
                     },
                 )
@@ -96,6 +104,7 @@ def main() -> None:
     password = getpass.getpass("登录密码：")
     if not password or password != getpass.getpass("再次输入密码："):
         raise ValueError("两次密码不一致或密码为空")
+    validate_password_strength(password)
     asyncio.run(create_identity(args, password))
     print(f"身份 {args.subject_id} 已保存。")
 
