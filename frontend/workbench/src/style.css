@@ -61,6 +61,26 @@ input {
 .login-card .arco-card-body {
   padding: 34px 38px 28px;
 }
+.auth-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 24px;
+  padding: 4px;
+  border-radius: 10px;
+  background: #f2f3f5;
+}
+.auth-switch .arco-btn {
+  height: 36px;
+  border-radius: 8px;
+  color: #4e5969;
+}
+.auth-switch .arco-btn.is-active {
+  color: #165dff;
+  background: #fff;
+  box-shadow: 0 2px 8px #1d212912;
+  font-weight: 700;
+}
 .login-heading {
   margin-bottom: 32px;
 }
@@ -102,6 +122,24 @@ input {
 }
 .login-card .arco-divider {
   margin: 28px 0 18px;
+}
+.mock-verification-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding: 14px 16px;
+  border: 1px solid #bedaff;
+  border-radius: 10px;
+  background: #f2f8ff;
+  color: #4e5969;
+  font-size: 13px;
+}
+.mock-verification-card strong {
+  margin-left: auto;
+  color: #165dff;
+  font-size: 20px;
+  letter-spacing: 0.15em;
 }
 .login-reminder {
   line-height: 1.7;

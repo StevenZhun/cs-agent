@@ -215,9 +215,49 @@ export interface paths {
         put?: never;
         /**
          * Login
-         * @description Exchange a local application account for a short-lived bearer token.
+         * @description 使用本地应用账号换取短期访问令牌和可轮换刷新令牌。
          */
         post: operations["login_api_v2_auth_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/auth/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Session
+         * @description 轮换刷新令牌并签发新的短期访问令牌。
+         */
+        post: operations["refresh_session_api_v2_auth_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Logout Session
+         * @description 吊销刷新会话；坐席退出时同步变更接待状态。
+         */
+        post: operations["logout_session_api_v2_auth_logout_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -446,6 +486,46 @@ export interface paths {
          * @description Accept one customer message and release only a durably saved safe reply.
          */
         post: operations["send_customer_message_api_v2_conversations__conversation_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/conversations/{conversation_id}/agent/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Agent Direct Message
+         * @description 人工坐席在接管期间向客户发送直聊消息。
+         */
+        post: operations["send_agent_direct_message_api_v2_conversations__conversation_id__agent_messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/conversations/{conversation_id}/agent/assist-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate Agent Copilot Draft
+         * @description 在隔离状态中生成仅供坐席编辑参考的 AI 草稿。
+         */
+        post: operations["generate_agent_copilot_draft_api_v2_conversations__conversation_id__agent_assist_draft_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -728,6 +808,346 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/auth/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Register Customer Account
+         * @description 服务端匹配既有客户资料并创建待核验账号。
+         */
+        post: operations["register_customer_account_api_v2_auth_register_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/auth/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify Customer Account
+         * @description 提交验证码并激活客户账号及其客户资料绑定。
+         */
+        post: operations["verify_customer_account_api_v2_auth_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Account Profile
+         * @description 返回当前账号状态、角色和有效客户绑定。
+         */
+        get: operations["get_account_profile_api_v2_auth_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/auth/change-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Account Password
+         * @description 核验当前密码后更新当前账号的密码摘要。
+         */
+        post: operations["change_account_password_api_v2_auth_change_password_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Admin Platform Overview
+         * @description 返回账号统计、审计计数和当前活动发布指针的只读概览。
+         */
+        get: operations["get_admin_platform_overview_api_v2_admin_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/subjects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Admin Subjects
+         * @description 分页读取账号列表，不返回密码摘要。
+         */
+        get: operations["list_admin_subjects_api_v2_admin_subjects_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/subjects/{subject_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Update Admin Subject Status
+         * @description 以幂等和审计方式锁定、解锁、停用或启用账号。
+         */
+        post: operations["update_admin_subject_status_api_v2_admin_subjects__subject_id__status_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/audit-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Admin Audit Events
+         * @description 分页读取不可变管理员审计日志。
+         */
+        get: operations["list_admin_audit_events_api_v2_admin_audit_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/dispatch/agent/board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Dispatch Board
+         * @description 坐席查看自身在线状态、接待容量占用、待接收邀请与当前等待队列。
+         */
+        get: operations["get_agent_dispatch_board_api_v2_dispatch_agent_board_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/dispatch/agents/{subject_id}/presence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Agent Dispatch Presence
+         * @description 坐席更新自己的在线状态。
+         */
+        put: operations["update_agent_dispatch_presence_api_v2_dispatch_agents__subject_id__presence_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/conversations/{conversation_id}/dispatch/enqueue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enqueue Conversation Dispatch
+         * @description 会话进入人工派单队列（幂等），存在可用且未满容量坐席时立即发出 OFFERED 邀请。
+         */
+        post: operations["enqueue_conversation_dispatch_api_v2_conversations__conversation_id__dispatch_enqueue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/conversations/{conversation_id}/dispatch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Conversation Dispatch State
+         * @description 查询授权会话的排队位次、当前坐席分配与不可变流转历史。
+         */
+        get: operations["get_conversation_dispatch_state_api_v2_conversations__conversation_id__dispatch_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/conversations/{conversation_id}/dispatch/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Conversation Dispatch
+         * @description 客户取消尚未接管的排队项（幂等）。
+         */
+        post: operations["cancel_conversation_dispatch_api_v2_conversations__conversation_id__dispatch_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/dispatch/assignments/{assignment_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Dispatch Assignment
+         * @description 坐席明确接受 OFFERED 派单邀请并进入 ACTIVE 服务状态（行锁防超额与双接单）。
+         */
+        post: operations["accept_dispatch_assignment_api_v2_dispatch_assignments__assignment_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/dispatch/assignments/{assignment_id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Release Dispatch Assignment
+         * @description 坐席拒绝待接邀请并重派，或释放已接管会话且不再回到队列。
+         */
+        post: operations["release_dispatch_assignment_api_v2_dispatch_assignments__assignment_id__release_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/dispatch/assignments/{assignment_id}/transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Transfer Dispatch Assignment
+         * @description 坐席将 ACTIVE 会话转交给另一位可用坐席，保留完整转交历史。
+         */
+        post: operations["transfer_dispatch_assignment_api_v2_dispatch_assignments__assignment_id__transfer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/dispatch/reclaim-expired": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reclaim Expired Dispatch Offers
+         * @description 回收已超过接收时限的 OFFERED 邀请回队列，并尝试自动重派给下一位可用坐席。
+         */
+        post: operations["reclaim_expired_dispatch_offers_api_v2_dispatch_reclaim_expired_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/agent/events": {
         parameters: {
             query?: never;
@@ -753,11 +1173,327 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * AccountProfileResponse
+         * @description 当前登录主体的只读账号概况，不包含密码摘要或验证码。
+         */
+        AccountProfileResponse: {
+            /** Subject Id */
+            subject_id: string;
+            /** Subject Type */
+            subject_type: string;
+            /** Username */
+            username: string;
+            status: components["schemas"]["AccountStatus"];
+            /** Roles */
+            roles: string[];
+            /** Verified At */
+            verified_at?: string | null;
+            /** Locked Until */
+            locked_until?: string | null;
+            /** Failed Login Count */
+            failed_login_count: number;
+            /**
+             * Bound Customer Ids
+             * @default []
+             */
+            bound_customer_ids: string[];
+        };
+        /**
+         * AccountStatus
+         * @description 应用登录主体的生命周期状态。
+         * @enum {string}
+         */
+        AccountStatus: "PENDING_VERIFICATION" | "ACTIVE" | "LOCKED" | "DISABLED";
+        /**
+         * AccountVerificationRequest
+         * @description 客户提交验证码完成账号激活。
+         */
+        AccountVerificationRequest: {
+            /** Username */
+            username: string;
+            /** Verification Id */
+            verification_id: string;
+            /**
+             * Verification Code
+             * Format: password
+             * @description 核验验证码，严禁写入审计正文或日志。
+             */
+            verification_code: string;
+        };
+        /**
+         * AccountVerificationResponse
+         * @description 核验激活后的账号状态确认。
+         */
+        AccountVerificationResponse: {
+            /** Subject Id */
+            subject_id: string;
+            /** Username */
+            username: string;
+            status: components["schemas"]["AccountStatus"];
+            /**
+             * Verified At
+             * Format: date-time
+             */
+            verified_at: string;
+            /** Bound Customer Id */
+            bound_customer_id: string;
+        };
+        /**
+         * AdminAccountAction
+         * @description 管理员对账号状态允许执行的受审计动作。
+         * @enum {string}
+         */
+        AdminAccountAction: "LOCK" | "UNLOCK" | "DISABLE" | "ACTIVATE";
+        /**
+         * AdminAuditEventItem
+         * @description 单条不可变管理员审计记录。
+         */
+        AdminAuditEventItem: {
+            /** Audit Id */
+            audit_id: string;
+            /** Actor Subject Id */
+            actor_subject_id: string;
+            /** Actor Roles */
+            actor_roles: string[];
+            /** Action */
+            action: string;
+            /** Target Type */
+            target_type: string;
+            /** Target Id */
+            target_id: string;
+            /** Request Id */
+            request_id?: string | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "SUCCESS" | "REJECTED";
+            /** Reason */
+            reason: string;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * AdminAuditEventListResponse
+         * @description 管理员审计日志分页查询响应。
+         */
+        AdminAuditEventListResponse: {
+            /** Total */
+            total: number;
+            /** Events */
+            events: components["schemas"]["AdminAuditEventItem"][];
+        };
+        /**
+         * AdminPlatformOverviewResponse
+         * @description 管理员只读概览；活动发布指针只能观察，不能绕过发布流程修改。
+         */
+        AdminPlatformOverviewResponse: {
+            /** Subject Counts By Status */
+            subject_counts_by_status: {
+                [key: string]: number;
+            };
+            /** Subject Counts By Type */
+            subject_counts_by_type: {
+                [key: string]: number;
+            };
+            /** Active Release Pointers */
+            active_release_pointers: {
+                [key: string]: string | null;
+            };
+            /** Recent Audit Event Count */
+            recent_audit_event_count: number;
+            /** Governance Boundary Notice */
+            governance_boundary_notice: string;
+        };
+        /**
+         * AdminSubjectListResponse
+         * @description 管理员查询账号列表响应。
+         */
+        AdminSubjectListResponse: {
+            /** Total */
+            total: number;
+            /** Subjects */
+            subjects: components["schemas"]["AdminSubjectSummary"][];
+        };
+        /**
+         * AdminSubjectSummary
+         * @description 管理员视图下的账号摘要，不回显敏感凭证。
+         */
+        AdminSubjectSummary: {
+            /** Subject Id */
+            subject_id: string;
+            /** Subject Type */
+            subject_type: string;
+            /** Username */
+            username: string;
+            status: components["schemas"]["AccountStatus"];
+            /** Roles */
+            roles: string[];
+            /** Failed Login Count */
+            failed_login_count: number;
+            /** Locked Until */
+            locked_until?: string | null;
+            /** Verified At */
+            verified_at?: string | null;
+            /** Disabled At */
+            disabled_at?: string | null;
+            /** Active Customer Binding Count */
+            active_customer_binding_count: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * AdminUpdateSubjectStatusRequest
+         * @description 管理员变更账号状态的受审计请求。
+         */
+        AdminUpdateSubjectStatusRequest: {
+            action: components["schemas"]["AdminAccountAction"];
+            /** Reason */
+            reason: string;
+            /** Lock Minutes */
+            lock_minutes?: number | null;
+        };
+        /**
          * AdoptionStatus
          * @description 坐席明确给出的推荐采用状态。
          * @enum {string}
          */
         AdoptionStatus: "ADOPTED" | "ADOPTED_AFTER_EDIT" | "NOT_ADOPTED" | "NOT_RATED";
+        /**
+         * AgentCopilotDraftRequest
+         * @description 坐席按需生成静默参考草稿；未传 query 时使用最新客户消息。
+         */
+        AgentCopilotDraftRequest: {
+            /** Query */
+            query?: string | null;
+        };
+        /**
+         * AgentCopilotDraftResponse
+         * @description 仅供坐席编辑参考的 AI 建议，不会自动发送给客户。
+         */
+        AgentCopilotDraftResponse: {
+            /** Conversation Id */
+            conversation_id: string;
+            /** Query */
+            query: string;
+            /** Response Path */
+            response_path: string;
+            /** Draft Text */
+            draft_text: string;
+            /**
+             * Sources
+             * @default []
+             */
+            sources: components["schemas"]["AgentCopilotDraftSource"][];
+            /** Note */
+            note?: string | null;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+        };
+        /**
+         * AgentCopilotDraftSource
+         * @description AI 参考草稿附带的证据来源。
+         */
+        AgentCopilotDraftSource: {
+            /** Source Type */
+            source_type: string;
+            /** Source Id */
+            source_id?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Excerpt */
+            excerpt?: string | null;
+        };
+        /**
+         * AgentDirectMessageRequest
+         * @description 人工坐席在接管期间向客户直接发送的回复。
+         */
+        AgentDirectMessageRequest: {
+            /** Content */
+            content: string;
+        };
+        /**
+         * AgentDispatchBoardResponse
+         * @description 坐席个人接单工作板：自身状态容量、待确认邀请、当前服务中分配、等待队列与可转交同事。
+         */
+        AgentDispatchBoardResponse: {
+            agent: components["schemas"]["AgentPresenceProfile"];
+            /**
+             * Offered Assignments
+             * @default []
+             */
+            offered_assignments: components["schemas"]["DispatchAssignmentView"][];
+            /**
+             * Active Assignments
+             * @default []
+             */
+            active_assignments: components["schemas"]["DispatchAssignmentView"][];
+            /**
+             * Waiting Queue
+             * @default []
+             */
+            waiting_queue: components["schemas"]["DispatchQueueItemView"][];
+            /**
+             * Peer Agents
+             * @default []
+             */
+            peer_agents: components["schemas"]["AgentPresenceProfile"][];
+        };
+        /**
+         * AgentPresenceProfile
+         * @description 坐席对外工号、在线状态、最大接待容量与实时占用数。
+         */
+        AgentPresenceProfile: {
+            /** Subject Id */
+            subject_id: string;
+            /** Agent Code */
+            agent_code: string;
+            status: components["schemas"]["AgentPresenceStatus"];
+            /** Max Active Conversations */
+            max_active_conversations: number;
+            /** Active Conversation Count */
+            active_conversation_count: number;
+            /** Offered Conversation Count */
+            offered_conversation_count: number;
+            /** Available Slots */
+            available_slots: number;
+            /**
+             * Skill Tags
+             * @default []
+             */
+            skill_tags: string[];
+            /** Last Assigned At */
+            last_assigned_at?: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * AgentPresenceStatus
+         * @description 坐席接待状态，区别于登录账号的启用状态。
+         * @enum {string}
+         */
+        AgentPresenceStatus: "OFFLINE" | "AVAILABLE" | "BUSY" | "PAUSED";
         /**
          * AnswerEligibility
          * @description FAQ 固定答案对当前请求的适用性。
@@ -787,6 +1523,61 @@ export interface components {
          * @enum {string}
          */
         AnswerSourceType: "FAQ" | "RAG" | "BUSINESS_FACT" | "SOP" | "SAFE_FALLBACK";
+        /** ApiResponse[AccountProfileResponse] */
+        ApiResponse_AccountProfileResponse_: {
+            data: components["schemas"]["AccountProfileResponse"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
+        /** ApiResponse[AccountVerificationResponse] */
+        ApiResponse_AccountVerificationResponse_: {
+            data: components["schemas"]["AccountVerificationResponse"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
+        /** ApiResponse[AdminAuditEventListResponse] */
+        ApiResponse_AdminAuditEventListResponse_: {
+            data: components["schemas"]["AdminAuditEventListResponse"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
+        /** ApiResponse[AdminPlatformOverviewResponse] */
+        ApiResponse_AdminPlatformOverviewResponse_: {
+            data: components["schemas"]["AdminPlatformOverviewResponse"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
+        /** ApiResponse[AdminSubjectListResponse] */
+        ApiResponse_AdminSubjectListResponse_: {
+            data: components["schemas"]["AdminSubjectListResponse"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
+        /** ApiResponse[AdminSubjectSummary] */
+        ApiResponse_AdminSubjectSummary_: {
+            data: components["schemas"]["AdminSubjectSummary"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
+        /** ApiResponse[AgentCopilotDraftResponse] */
+        ApiResponse_AgentCopilotDraftResponse_: {
+            data: components["schemas"]["AgentCopilotDraftResponse"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
+        /** ApiResponse[AgentDispatchBoardResponse] */
+        ApiResponse_AgentDispatchBoardResponse_: {
+            data: components["schemas"]["AgentDispatchBoardResponse"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
+        /** ApiResponse[AgentPresenceProfile] */
+        ApiResponse_AgentPresenceProfile_: {
+            data: components["schemas"]["AgentPresenceProfile"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
+        /** ApiResponse[ChangePasswordResponse] */
+        ApiResponse_ChangePasswordResponse_: {
+            data: components["schemas"]["ChangePasswordResponse"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
+        /** ApiResponse[ConversationDispatchStateResponse] */
+        ApiResponse_ConversationDispatchStateResponse_: {
+            data: components["schemas"]["ConversationDispatchStateResponse"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
         /** ApiResponse[ConversationMessage] */
         ApiResponse_ConversationMessage_: {
             data: components["schemas"]["ConversationMessage"];
@@ -807,6 +1598,11 @@ export interface components {
             data: components["schemas"]["CreateConversationResponse"];
             meta: components["schemas"]["ResponseMeta"];
         };
+        /** ApiResponse[CustomerRegistrationResponse] */
+        ApiResponse_CustomerRegistrationResponse_: {
+            data: components["schemas"]["CustomerRegistrationResponse"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
         /** ApiResponse[CustomerServiceContext] */
         ApiResponse_CustomerServiceContext_: {
             data: components["schemas"]["CustomerServiceContext"];
@@ -815,6 +1611,16 @@ export interface components {
         /** ApiResponse[CustomerTurnResult] */
         ApiResponse_CustomerTurnResult_: {
             data: components["schemas"]["CustomerTurnResult"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
+        /** ApiResponse[DispatchAssignmentView] */
+        ApiResponse_DispatchAssignmentView_: {
+            data: components["schemas"]["DispatchAssignmentView"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
+        /** ApiResponse[DispatchReclaimResult] */
+        ApiResponse_DispatchReclaimResult_: {
+            data: components["schemas"]["DispatchReclaimResult"];
             meta: components["schemas"]["ResponseMeta"];
         };
         /** ApiResponse[ModelSelectionCatalog] */
@@ -951,6 +1757,35 @@ export interface components {
             token_id: string;
         };
         /**
+         * ChangePasswordRequest
+         * @description 已登录主体修改自身密码的请求。
+         */
+        ChangePasswordRequest: {
+            /**
+             * Current Password
+             * Format: password
+             */
+            current_password: string;
+            /**
+             * New Password
+             * Format: password
+             */
+            new_password: string;
+        };
+        /**
+         * ChangePasswordResponse
+         * @description 密码修改确认回执。
+         */
+        ChangePasswordResponse: {
+            /** Subject Id */
+            subject_id: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
          * ConfidenceBand
          * @description 经过离线校准后的离散置信档位。
          * @enum {string}
@@ -963,6 +1798,21 @@ export interface components {
         ConfirmWrapUpRequest: {
             /** Expected Version */
             expected_version: number;
+        };
+        /**
+         * ConversationDispatchStateResponse
+         * @description 单个会话的当前排队、当前分配与历史审计视图。
+         */
+        ConversationDispatchStateResponse: {
+            /** Conversation Id */
+            conversation_id: string;
+            queue_item?: components["schemas"]["DispatchQueueItemView"] | null;
+            current_assignment?: components["schemas"]["DispatchAssignmentView"] | null;
+            /**
+             * History
+             * @default []
+             */
+            history: components["schemas"]["DispatchHistoryEventView"][];
         };
         /**
          * ConversationMessage
@@ -1171,6 +2021,62 @@ export interface components {
             data_source: components["schemas"]["DataSource"];
         };
         /**
+         * CustomerRegistrationRequest
+         * @description 客户自助注册请求；客户资料编号由服务端匹配，不能由浏览器指定。
+         */
+        CustomerRegistrationRequest: {
+            /**
+             * Username
+             * @description 登录用户名，可使用字母、数字、下划线、点或连字符。
+             */
+            username: string;
+            /**
+             * Password
+             * Format: password
+             * @description 明文登录密码，仅用于服务端校验与摘要，严禁回显或落日志。
+             */
+            password: string;
+            /**
+             * Display Name
+             * @description 既有客户资料中的姓名或显示名称。
+             */
+            display_name: string;
+            /**
+             * Contact Last4
+             * @description 既有客户资料中的联系方式后四位。
+             */
+            contact_last4: string;
+        };
+        /**
+         * CustomerRegistrationResponse
+         * @description 注册受理结果；完成核验前账号不能登录。
+         */
+        CustomerRegistrationResponse: {
+            /** Subject Id */
+            subject_id: string;
+            /** Username */
+            username: string;
+            status: components["schemas"]["AccountStatus"];
+            /** Verification Id */
+            verification_id: string;
+            /**
+             * Verification Expires At
+             * Format: date-time
+             */
+            verification_expires_at: string;
+            /**
+             * Verification Mode
+             * @default MOCK_CODE
+             * @constant
+             */
+            verification_mode: "MOCK_CODE";
+            /**
+             * Mock Verification Code
+             * @description 仅在非生产环境返回的模拟验证码；生产环境应接入独立验证通道。
+             */
+            mock_verification_code?: string | null;
+        };
+        /**
          * CustomerServiceContext
          * @description BFF 聚合的客户资料与通用服务记录视图。
          */
@@ -1195,6 +2101,11 @@ export interface components {
             customer_message_id: string;
             status: components["schemas"]["TurnStatus"];
             assistant_message?: components["schemas"]["ConversationMessage"] | null;
+            /**
+             * Handled By Agent
+             * @default false
+             */
+            handled_by_agent: boolean;
             token_usage?: components["schemas"]["TurnTokenUsage"] | null;
         };
         /**
@@ -1350,6 +2261,181 @@ export interface components {
          */
         DependencyState: "UP" | "DOWN";
         /**
+         * DispatchAssignmentStatus
+         * @description 单次坐席分配记录状态。
+         * @enum {string}
+         */
+        DispatchAssignmentStatus: "OFFERED" | "ACTIVE" | "RELEASED" | "TRANSFERRED";
+        /**
+         * DispatchAssignmentView
+         * @description 单次坐席分配视图。
+         */
+        DispatchAssignmentView: {
+            /** Assignment Id */
+            assignment_id: string;
+            /** Queue Item Id */
+            queue_item_id: string;
+            /** Conversation Id */
+            conversation_id: string;
+            /** Customer Id */
+            customer_id?: string | null;
+            /** Customer Display Name */
+            customer_display_name?: string | null;
+            /** Conversation Title */
+            conversation_title?: string | null;
+            /** Agent Subject Id */
+            agent_subject_id: string;
+            /** Agent Code */
+            agent_code?: string | null;
+            status: components["schemas"]["DispatchAssignmentStatus"];
+            /** Offer Expires At */
+            offer_expires_at?: string | null;
+            /**
+             * Offered At
+             * Format: date-time
+             */
+            offered_at: string;
+            /** Accepted At */
+            accepted_at?: string | null;
+            /** Ended At */
+            ended_at?: string | null;
+            /** End Reason */
+            end_reason?: string | null;
+            /** Transferred To Subject Id */
+            transferred_to_subject_id?: string | null;
+        };
+        /**
+         * DispatchHistoryEventType
+         * @description 派单历史审计事件类型（只追加不覆盖）。
+         * @enum {string}
+         */
+        DispatchHistoryEventType: "ENQUEUED" | "OFFERED" | "ACCEPTED" | "REJECTED" | "RELEASED" | "TRANSFERRED" | "RECLAIMED_TIMEOUT" | "CANCELLED";
+        /**
+         * DispatchHistoryEventView
+         * @description 派单全过程不可变历史审计事件。
+         */
+        DispatchHistoryEventView: {
+            /** Event Id */
+            event_id: string;
+            /** Queue Item Id */
+            queue_item_id: string;
+            /** Assignment Id */
+            assignment_id?: string | null;
+            /** Conversation Id */
+            conversation_id: string;
+            /** Actor Subject Id */
+            actor_subject_id: string;
+            event_type: components["schemas"]["DispatchHistoryEventType"];
+            /** From Status */
+            from_status?: string | null;
+            /** To Status */
+            to_status?: string | null;
+            /** Target Agent Subject Id */
+            target_agent_subject_id?: string | null;
+            /** Reason */
+            reason: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * DispatchPriority
+         * @description 人工排队优先级。
+         * @enum {string}
+         */
+        DispatchPriority: "NORMAL" | "HIGH" | "URGENT";
+        /**
+         * DispatchQueueItemView
+         * @description 派单队列项视图。
+         */
+        DispatchQueueItemView: {
+            /** Queue Item Id */
+            queue_item_id: string;
+            /** Conversation Id */
+            conversation_id: string;
+            /** Customer Id */
+            customer_id: string;
+            /** Customer Display Name */
+            customer_display_name?: string | null;
+            /** Conversation Title */
+            conversation_title?: string | null;
+            status: components["schemas"]["DispatchQueueStatus"];
+            priority: components["schemas"]["DispatchPriority"];
+            /** Priority Rank */
+            priority_rank: number;
+            /** Required Skill */
+            required_skill?: string | null;
+            /** Reason */
+            reason: string;
+            /** Requested By Subject Id */
+            requested_by_subject_id: string;
+            /** Current Assignment Id */
+            current_assignment_id?: string | null;
+            /** Offer Expires At */
+            offer_expires_at?: string | null;
+            /**
+             * Enqueued At
+             * Format: date-time
+             */
+            enqueued_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /**
+             * Queue Position
+             * @description 当状态为 WAITING 时在等待队列中的 1-based 位次。
+             */
+            queue_position?: number | null;
+        };
+        /**
+         * DispatchQueueStatus
+         * @description 会话人工排队状态，与业务会话状态（ACTIVE/WRAP_UP/FINISHED）正交。
+         * @enum {string}
+         */
+        DispatchQueueStatus: "WAITING" | "OFFERED" | "ACCEPTED" | "EXPIRED" | "CANCELLED";
+        /**
+         * DispatchReclaimResult
+         * @description 超时未接受邀请的自动回收与重派结果。
+         */
+        DispatchReclaimResult: {
+            /** Reclaimed Count */
+            reclaimed_count: number;
+            /** Reassigned Count */
+            reassigned_count: number;
+            /**
+             * Reclaimed Assignment Ids
+             * @default []
+             */
+            reclaimed_assignment_ids: string[];
+        };
+        /**
+         * DispatchRejectOrReleaseRequest
+         * @description 坐席拒绝邀请、释放会话或客户取消排队的原因。
+         */
+        DispatchRejectOrReleaseRequest: {
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * DispatchTransferRequest
+         * @description 坐席将当前 ACTIVE 会话转交给另一位可用坐席的请求。
+         */
+        DispatchTransferRequest: {
+            /** Target Agent Subject Id */
+            target_agent_subject_id: string;
+            /** Reason */
+            reason: string;
+            /**
+             * Offer Ttl Seconds
+             * @default 120
+             */
+            offer_ttl_seconds: number;
+        };
+        /**
          * EditWrapUpRequest
          * @description 坐席修改小结时提交完整可见内容和当前版本，防止覆盖别人改动。
          */
@@ -1392,6 +2478,27 @@ export interface components {
             source_message_ids: string[];
             /** Source Turn Ids */
             source_turn_ids: string[];
+        };
+        /**
+         * EnqueueDispatchRequest
+         * @description 会话进入人工派单队列的请求。
+         */
+        EnqueueDispatchRequest: {
+            /** @default NORMAL */
+            priority: components["schemas"]["DispatchPriority"];
+            /**
+             * Reason
+             * @default 客户请求人工客服
+             */
+            reason: string;
+            /** Required Skill */
+            required_skill?: string | null;
+            /**
+             * Offer Ttl Seconds
+             * @description 坐席接单超时时限（秒），超时未接受可自动回收重派。
+             * @default 120
+             */
+            offer_ttl_seconds: number;
         };
         /**
          * Escalation
@@ -1574,7 +2681,7 @@ export interface components {
         };
         /**
          * LoginResponse
-         * @description Short-lived bearer token issued after local credential verification.
+         * @description 登录后签发的短期访问令牌和可轮换刷新令牌。
          */
         LoginResponse: {
             /** Access Token */
@@ -1586,7 +2693,27 @@ export interface components {
             token_type: string;
             /** Expires In */
             expires_in: number;
+            /** Refresh Token */
+            refresh_token?: string | null;
+            /** Refresh Expires In */
+            refresh_expires_in?: number | null;
             principal: components["schemas"]["AuthPrincipal"];
+        };
+        /**
+         * LogoutRequest
+         * @description 退出登录时用于吊销刷新会话家族。
+         */
+        LogoutRequest: {
+            /** Refresh Token */
+            refresh_token?: string | null;
+        };
+        /**
+         * LogoutResponse
+         * @description 登出吊销结果。
+         */
+        LogoutResponse: {
+            /** Revoked */
+            revoked: boolean;
         };
         /**
          * MessageRole
@@ -2018,7 +3145,7 @@ export interface components {
          * @description Transport notifications; the app-owned message table remains authoritative.
          * @enum {string}
          */
-        RealtimeEventType: "MESSAGE_CREATED" | "CONVERSATION_UPDATED" | "STATE_SNAPSHOT";
+        RealtimeEventType: "MESSAGE_CREATED" | "CONVERSATION_UPDATED" | "STATE_SNAPSHOT" | "QUEUE_STATUS_CHANGED" | "ASSIGNMENT_CREATED" | "ASSIGNMENT_ACCEPTED" | "ASSIGNMENT_RELEASED";
         /**
          * RecommendationFeedback
          * @description 坐席明确提交的采用与帮助程度反馈。
@@ -2142,6 +3269,17 @@ export interface components {
          */
         RecordInteractionRequest: {
             action: components["schemas"]["InteractionAction"];
+        };
+        /**
+         * RefreshRequest
+         * @description 使用刷新令牌静默换取新的访问令牌和刷新令牌。
+         */
+        RefreshRequest: {
+            /**
+             * Refresh Token
+             * Format: password
+             */
+            refresh_token: string;
         };
         /**
          * RegisterCandidateReleaseRequest
@@ -2681,6 +3819,19 @@ export interface components {
             used_percentage: number;
         };
         /**
+         * UpdateAgentPresenceRequest
+         * @description 坐席更新自身在线状态；容量与技能字段预留给部署方管理面。
+         */
+        UpdateAgentPresenceRequest: {
+            status: components["schemas"]["AgentPresenceStatus"];
+            /** Max Active Conversations */
+            max_active_conversations?: number | null;
+            /** Skill Tags */
+            skill_tags?: string[] | null;
+            /** Reason */
+            reason?: string | null;
+        };
+        /**
          * UpdateConversationPinRequest
          * @description 当前登录主体设置或取消自己的会话置顶。
          */
@@ -3022,6 +4173,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_session_api_v2_auth_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RefreshRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    logout_session_api_v2_auth_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LogoutRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogoutResponse"];
                 };
             };
             /** @description Validation Error */
@@ -3415,6 +4632,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiResponse_CustomerTurnResult_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_agent_direct_message_api_v2_conversations__conversation_id__agent_messages_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentDirectMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_ConversationMessage_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_agent_copilot_draft_api_v2_conversations__conversation_id__agent_assist_draft_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentCopilotDraftRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_AgentCopilotDraftResponse_"];
                 };
             };
             /** @description Validation Error */
@@ -3997,6 +5286,555 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiResponse_CustomerTurnResult_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_customer_account_api_v2_auth_register_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomerRegistrationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_CustomerRegistrationResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_customer_account_api_v2_auth_verify_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountVerificationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_AccountVerificationResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_account_profile_api_v2_auth_me_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_AccountProfileResponse_"];
+                };
+            };
+        };
+    };
+    change_account_password_api_v2_auth_change_password_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_ChangePasswordResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_admin_platform_overview_api_v2_admin_overview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_AdminPlatformOverviewResponse_"];
+                };
+            };
+        };
+    };
+    list_admin_subjects_api_v2_admin_subjects_get: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["AccountStatus"] | null;
+                subject_type?: string | null;
+                q?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_AdminSubjectListResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_admin_subject_status_api_v2_admin_subjects__subject_id__status_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                subject_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminUpdateSubjectStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_AdminSubjectSummary_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_admin_audit_events_api_v2_admin_audit_events_get: {
+        parameters: {
+            query?: {
+                actor_subject_id?: string | null;
+                action?: string | null;
+                target_type?: string | null;
+                target_id?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_AdminAuditEventListResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_dispatch_board_api_v2_dispatch_agent_board_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_AgentDispatchBoardResponse_"];
+                };
+            };
+        };
+    };
+    update_agent_dispatch_presence_api_v2_dispatch_agents__subject_id__presence_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subject_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAgentPresenceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_AgentPresenceProfile_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enqueue_conversation_dispatch_api_v2_conversations__conversation_id__dispatch_enqueue_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnqueueDispatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_ConversationDispatchStateResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_conversation_dispatch_state_api_v2_conversations__conversation_id__dispatch_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_ConversationDispatchStateResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_conversation_dispatch_api_v2_conversations__conversation_id__dispatch_cancel_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DispatchRejectOrReleaseRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_ConversationDispatchStateResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_dispatch_assignment_api_v2_dispatch_assignments__assignment_id__accept_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_DispatchAssignmentView_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    release_dispatch_assignment_api_v2_dispatch_assignments__assignment_id__release_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DispatchRejectOrReleaseRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_ConversationDispatchStateResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    transfer_dispatch_assignment_api_v2_dispatch_assignments__assignment_id__transfer_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DispatchTransferRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_ConversationDispatchStateResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reclaim_expired_dispatch_offers_api_v2_dispatch_reclaim_expired_post: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_DispatchReclaimResult_"];
                 };
             };
             /** @description Validation Error */
