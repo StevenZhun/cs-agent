@@ -1,14 +1,18 @@
 <div align="center">
+  <img src="./assets/cs-agent-banner.webp" alt="A customer asks a question, the AI assistant drafts a reply with a reference, and a support agent reviews it" width="100%">
+  <h1>CS Agent</h1>
+  <p><strong>An open-source, production-minded multi-domain AI customer support and human-agent collaboration framework</strong></p>
+</div>
 
-# CS Agent
+<div align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&amp;logoColor=white" alt="Python"></a>
+  <a href="services/ai_runtime/graph.py"><img src="https://img.shields.io/badge/Orchestration-LangGraph-1C3C3C" alt="LangGraph"></a>
+  <a href="frontend/workbench"><img src="https://img.shields.io/badge/Workbench-Vue_3_+_TypeScript-42B883?logo=vuedotjs&amp;logoColor=white" alt="Vue 3"></a>
+  <a href="compose.yaml"><img src="https://img.shields.io/badge/Deploy-Docker_Compose_One--Line-2496ED?logo=docker&amp;logoColor=white" alt="Docker"></a>
+</div>
 
-**An open-source, production-minded multi-domain AI customer support and human-agent collaboration framework**
-
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](pyproject.toml)
-[![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph-1C3C3C)](services/ai_runtime/graph.py)
-[![Vue 3](https://img.shields.io/badge/Workbench-Vue_3_+_TypeScript-42B883?logo=vuedotjs&logoColor=white)](frontend/workbench)
-[![Docker](https://img.shields.io/badge/Deploy-Docker_Compose_One--Line-2496ED?logo=docker&logoColor=white)](compose.yaml)
+<div align="center">
 
 [简体中文](README.md) | **English**
 
