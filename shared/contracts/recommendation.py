@@ -75,6 +75,9 @@ class RecommendationResult(ContractModel):
     escalation: Escalation
     review_status: Literal["DRAFT", "RELEASED", "SENT", "REJECTED", "EXPIRED"] = "RELEASED"
     review_expires_at: datetime | None = None
+    reviewed_at: datetime | None = None
+    review_action: Literal["APPROVE", "EDIT", "REJECT"] | None = None
+    final_message_id: str | None = Field(default=None, min_length=1, max_length=64)
     rag_draft_id: str | None = Field(default=None, min_length=1, max_length=96)
     retrieval_id: str | None = Field(default=None, min_length=1, max_length=96)
 

@@ -1,0 +1,4 @@
+name: cs-agent-community
+
+include:
+  - infra/docker/compose.yaml

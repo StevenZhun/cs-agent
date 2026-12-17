@@ -40,10 +40,10 @@ def intent_classification_system_prompt(catalog: dict[str, dict[str, str]]) -> s
     """把已发布意图目录组装成受控 JSON 分类说明。"""
 
     choices = "\n".join(
-        f"- {item_id}: {item.get('name', item_id)} / "
-        f"{item.get('description', '')} / {item['intent_class']} / "
-        f"{item['route_target']} / {item['request_kind']}"
-        for item_id, item in catalog.items()
+        f"- {item_id}: {catalog[item_id].get('name', item_id)} / "
+        f"{catalog[item_id].get('description', '')} / {catalog[item_id]['intent_class']} / "
+        f"{catalog[item_id]['route_target']} / {catalog[item_id]['request_kind']}"
+        for item_id in sorted(catalog)
     )
     return (
         "你是智能客服的请求分类器。只能输出一个 JSON 对象，不要输出解释、答案或政策内容。"

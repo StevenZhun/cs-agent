@@ -23,6 +23,7 @@ from prompts.rag import (
 )
 from services.ai_runtime.model_request import (
     ModelContextWindowExceeded,
+    extract_cached_input_tokens,
     validate_chat_request_budget,
 )
 from shared.contracts.enums import (
@@ -516,6 +517,7 @@ class GroundedAnswerGenerator:
             status=status,
             estimated_input_tokens=estimated_input_tokens,
             input_tokens=input_tokens,
+            cached_input_tokens=extract_cached_input_tokens(usage),
             output_tokens=output_tokens,
             total_tokens=total_tokens,
             context_window_tokens=self._context_window_tokens,

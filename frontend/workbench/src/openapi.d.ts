@@ -1387,6 +1387,8 @@ export interface components {
          * @description 仅供坐席编辑参考的 AI 建议，不会自动发送给客户。
          */
         AgentCopilotDraftResponse: {
+            /** Recommendation Id */
+            recommendation_id?: string | null;
             /** Conversation Id */
             conversation_id: string;
             /** Query */
@@ -1429,6 +1431,8 @@ export interface components {
         AgentDirectMessageRequest: {
             /** Content */
             content: string;
+            /** Copilot Recommendation Id */
+            copilot_recommendation_id?: string | null;
         };
         /**
          * AgentDispatchBoardResponse
@@ -2747,6 +2751,8 @@ export interface components {
             estimated_input_tokens?: number | null;
             /** Input Tokens */
             input_tokens?: number | null;
+            /** Cached Input Tokens */
+            cached_input_tokens?: number | null;
             /** Output Tokens */
             output_tokens?: number | null;
             /** Total Tokens */
@@ -3258,6 +3264,12 @@ export interface components {
             review_status: "DRAFT" | "RELEASED" | "SENT" | "REJECTED" | "EXPIRED";
             /** Review Expires At */
             review_expires_at?: string | null;
+            /** Reviewed At */
+            reviewed_at?: string | null;
+            /** Review Action */
+            review_action?: ("APPROVE" | "EDIT" | "REJECT") | null;
+            /** Final Message Id */
+            final_message_id?: string | null;
             /** Rag Draft Id */
             rag_draft_id?: string | null;
             /** Retrieval Id */

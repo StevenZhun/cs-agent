@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sentence_transformers import SentenceTransformer
-
 
 @dataclass(frozen=True)
 class EmbeddingProfile:
@@ -41,6 +39,8 @@ class QwenEmbeddingModel:
 
     def __init__(self, profile: EmbeddingProfile = DEFAULT_EMBEDDING_PROFILE) -> None:
         """按 Profile 加载模型；模型文件由 Hugging Face 全局缓存复用。"""
+
+        from sentence_transformers import SentenceTransformer
 
         self.profile = profile
         self.model = SentenceTransformer(profile.model_name)

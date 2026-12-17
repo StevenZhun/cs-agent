@@ -1,125 +1,180 @@
+<div align="center">
+
 # CS Agent
+
+**An open-source, production-minded multi-domain AI customer support and human-agent collaboration framework**
+
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](pyproject.toml)
+[![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph-1C3C3C)](services/ai_runtime/graph.py)
+[![Vue 3](https://img.shields.io/badge/Workbench-Vue_3_+_TypeScript-42B883?logo=vuedotjs&logoColor=white)](frontend/workbench)
+[![Docker](https://img.shields.io/badge/Deploy-Docker_Compose_One--Line-2496ED?logo=docker&logoColor=white)](compose.yaml)
 
 [简体中文](README.md) | **English**
 
-CS Agent is a customer support framework for teams that combine automated answers with human service. A LangGraph workflow routes each message to a rule, a published FAQ, a guided procedure, or a knowledge search. It can also ask for clarification, hand the conversation to an agent, or decline a request when it cannot answer safely.
+[Highlights](#key-highlights) · [Roadmap](#evolution-and-roadmap) · [Architecture](#architecture) · [Boundaries](#core-engineering-boundaries) · [Quick Start](#5-minute-quick-start) · [Development](#repository-layout-and-development) · [Production](#security-and-production-checklist)
 
-A published FAQ can go straight to the customer after the system checks its version and scope. **Answers generated from retrieved documents always go to an agent for review first.**
+</div>
 
-The repository includes the application source, database migrations, generic examples, and a local Docker Compose setup. You supply customer records, domain documents, and credentials. You can replace the customer data adapter, published content, and model providers independently.
+---
 
-## Getting started
+> Most AI support demos are just a chat box wrapped around an LLM API—and break immediately under real operational constraints: **hallucinated policies that cannot be safely released, high latency and cost from routing every turn to an LLM, broken handoffs between bots and human agents, and zero audit trail or rollback when something goes wrong**.
+>
+> **CS Agent** is engineered from day one for **controllability, auditability, rollback safety, and seamless human-AI collaboration**. It delivers a complete end-to-end stack—**Customer Chat & Agent Workbench + BFF Security Gateway + Stateful LangGraph Runtime + Content Review & Publication + Queue Dispatch & Agent Copilot**—with industry-private knowledge and customer records stripped out so you can plug in your own data adapter, approved content, and model providers across e-commerce, SaaS, telecom, or enterprise support.
 
-- **Explore the code.** Start with [message intake](services/bff/messages.py), the [runtime graph](services/ai_runtime/graph.py), and [agent dispatch](services/bff/dispatch.py). You can read these without installing dependencies or building images.
-- **Run locally.** Check the [requirements](#requirements), [configure the environment](#configuration), then [start the services](#initialize-and-start). A fresh installation has no default login. [Create a customer profile and accounts](#customer-profiles-and-accounts) before signing in.
-- **Connect your own systems.** Provide customer data, business APIs, and approved support content. The bundled FAQs are enough to try the first conversation. Document retrieval requires a separately published knowledge base.
+---
 
-The workbench and sample FAQs use Chinese. The walkthrough below includes the exact labels and a sample question you can paste into the chat.
+## Key Highlights
+
+| Area | Engineering Design & Value |
+| --- | --- |
+| **3-Tier Intent Routing Funnel** | **Deterministic rules / Redis exact lookup → Milvus dual-threshold vector retrieval → LLM structured fallback + clarification**. Frequent standard questions resolve in milliseconds without invoking an LLM; multi-intent, underspecified, or low-confidence queries trigger controlled clarification instead of guessing. |
+| **Dual-Mode Human-AI Collaboration & Live Diff Copilot** | In **automated mode**, AI orchestrates FAQ, SOP, RAG, clarification, and escalation. Once a **human agent takes over**, automatic replies pause immediately. Agents can request a stateless **AI Copilot** suggestion on demand, compare live character-level **edit diffs** while revising in the composer, and record the original AI draft plus adoption/edit status in the **辅助与小结** tab for QA feedback. |
+| **Mandatory Human Approval & Output Gate** | Knowledge-grounded **RAG answers always stop as agent drafts** and must pass human review (approve / edit / reject) and unified output guardrails before reaching the customer. Protected SOP write actions also pause at explicit human approval gates so LLMs never mutate business facts directly. |
+| **Versioned Content Governance & Rollback** | PostgreSQL stores authoritative content and version history while Redis and Milvus serve as rebuildable online projections. Every FAQ, intent, SOP, and RAG release follows **Draft → Review → Publish → Active Pointer Switch**, enabling instant rollback. |
+| **Checkpointed Recovery & Self-Healing** | LangGraph persists multi-turn state and human interrupts in PostgreSQL checkpoints. A dedicated `bff-recovery` worker reconciles timed-out or unknown-outcome runs and automatically reclaims expired dispatch offers for reassignment. |
+| **Zero Host Dependencies One-Line Startup** | Only **Docker** is required on the host—no local Python, uv, Node.js, or OpenSSL needed. The backend image bundles Python dependencies and `Qwen/Qwen3-Embedding-0.6B`; the web image compiles the frontend and auto-generates local dev TLS certs. One `docker compose up -d --build --wait` brings up the entire stack. |
+
+---
+
+## Evolution and Roadmap
+
+CS Agent follows a deliberate progression: **build an auditable core loop first → harden platform governance and human-agent collaboration → add a visual operations & model control plane**.
+
+### Phase 1: Auditable AI Support Core (Completed ✅)
+Focused on making every customer message traceable, safe, and recoverable end to end:
+- **Dual Workbench & BFF Gateway**: Vue 3 customer chat and agent workspace behind Nginx TLS, with authentication, object-level authorization, idempotent message intake, authoritative chat history, and SSE event streaming.
+- **3-Tier Routing & Execution Engines**: Rules / Redis exact lookup → Milvus semantic search → LLM structured classification; versioned FAQ answer packages; stateful multi-turn SOP slot filling with approval gates; citation-checked RAG drafts with mandatory agent review.
+- **Context Governance & Recovery**: LangGraph Postgres checkpoints, token budgeting and rolling summarization, `bff-recovery` timeout reconciliation, asynchronous quality logging, and optional **Jev shadow decision comparison**.
+
+### Phase 2: Platform Foundation, Content Governance & Human Collaboration (Completed ✅)
+Focused on real team workflows, account security, and zero-friction deployment:
+- **Dispatch Queue & Human Takeover**: Agent presence, concurrent capacity limits, customer queuing, timed dispatch offers, automatic timeout reclamation, release, and transfer with immutable audit events; silent AI during takeover paired with an on-demand stateless **AI Copilot** (dedicated right-rail panel, live edit diff highlighting, and automatic preservation of original AI drafts + adoption status in **辅助与小结**).
+- **Structured Wrap-Up**: Closing a conversation releases active assignments and generates an editable, confirmable structured service summary.
+- **Hardened Identity & Sessions**: Server-side customer profile matching for self-registration (clients cannot supply arbitrary customer IDs); short-lived access tokens with refresh token rotation, revocation, and reuse detection; signing out takes agents off duty automatically.
+- **Containerized Cold-Start Safety**: Independent content and index version tracking, empty-database bootstrap guards to prevent partial-state corruption, and fully containerized web builds + local TLS generation.
+
+### Phase 3: Governance Console & Model Center (Planned 🚧)
+Focused on visual operations, hot configuration, and deep observability:
+- [ ] **Agent Operations Console & Unified Work-Item Routing**: Identity/role administration, customer authorization bindings, live capacity and queue dashboards; extend the dispatch core with a dedicated `REVIEW_TASK` queue (routing single-turn RAG/SOP reviews with claim locking and timeout reassignment without consuming full live-chat seats) plus a one-click escalation bridge into full human takeover.
+- [ ] **Content & Hot-Config Release Center**: Visual authoring, review workflows, version diffing, one-click publishing, and rollback for FAQs, intent catalogs, SOP definitions, and RAG knowledge bases (strictly backed by server-side state machines—no UI bypass of review gates).
+- [ ] **Model Center & Cost Observability**: Multi-provider routing configuration, prompt versioning, token usage and prefix-cache hit-rate dashboards, plus offline evaluation and shadow comparison orchestration.
+- [ ] **Quality Feedback Flywheel**: Connect agent ratings, copilot edit deltas, and asynchronous quality reviews into an auditable continuous-improvement pipeline.
+
+---
 
 ## Architecture
 
+### Runtime Topology
+
 ![Runtime topology showing how the browser, Nginx, application services, data stores, and model providers communicate](assets/runtime-topology.en.svg)
+
+### Layered Architecture
 
 ![Seven application layers and the access, safety, audit, and recovery controls that apply across them](assets/architecture-layers.en.svg)
 
+### Core Components & Code Entry Points
+
+Want to read the code before running containers? Start with **[message intake](services/bff/messages.py) → [runtime graph](services/ai_runtime/graph.py) → [agent dispatch](services/bff/dispatch.py)**—no local build required:
+
 | Component | Responsibility | Source |
 | --- | --- | --- |
-| Workbench | Customer chat and the support agent workspace | [`frontend/workbench`](frontend/workbench) |
-| Nginx | TLS termination, static files, and reverse proxy | [`infra/docker/nginx`](infra/docker/nginx) |
-| Backend for frontend (BFF) | Authentication, authorization, duplicate request handling, message storage, dispatch, human handoff, server-sent events (SSE), and final delivery checks | [`services/bff`](services/bff) |
-| AI Runtime | LangGraph workflows, conversation context, intent routing, FAQ, SOP, RAG, and safety checks | [`services/ai_runtime`](services/ai_runtime) |
-| Customer Data | Adapter for customer profiles and service records | [`services/customer_data`](services/customer_data) |
-| Content | Review, publication, and active versions of FAQs, intents, procedures, and knowledge documents | [`services/content`](services/content) |
-| Quality | Asynchronous quality records and analysis of completed runs | [`services/quality`](services/quality) |
+| **Workbench** | Customer chat and support agent workspace (queues, dispatch, review, live chat, and Copilot) | [`frontend/workbench`](frontend/workbench) |
+| **Nginx** | TLS termination, static asset serving, and reverse proxy | [`infra/docker/nginx`](infra/docker/nginx) |
+| **BFF** | Auth, object authorization, idempotency, message & wrap-up storage, dispatch, SSE, and output gate | [`services/bff`](services/bff) |
+| **AI Runtime** | LangGraph orchestration, context governance, 3-tier routing, FAQ, SOP, RAG, and safety checks | [`services/ai_runtime`](services/ai_runtime) |
+| **Customer Data** | Generic adapter for customer profiles and service records (primary extension point for your backend) | [`services/customer_data`](services/customer_data) |
+| **Content** | Review, publication, and active version pointers for FAQs, intents, SOPs, and RAG documents | [`services/content`](services/content) |
+| **Quality** | Asynchronous quality evaluation records and completed-run analysis | [`services/quality`](services/quality) |
 
-PostgreSQL stores application records, published content, review decisions, and LangGraph checkpoints. Redis holds active version pointers and lookup tables for exact matches. Milvus stores the intent, FAQ, and document indexes, which can be rebuilt from the source content.
+**Three-Store Separation**:
+- **PostgreSQL**: Authoritative source for application records, customer profiles, published content versions, dispatch/review audits, and LangGraph checkpoints (schema defined in [`0002_business_core.py`](infra/db/migrations/versions/0002_business_core.py) and [`models.py`](services/customer_data/infrastructure/models.py)).
+- **Redis**: Active release version pointers, exact FAQ lookup tables, and short-lived caches (rebuildable at any time).
+- **Milvus** (backed internally by `etcd` and `MinIO`): Rebuildable vector indexes for intents, FAQs, and RAG chunks.
 
-## How requests are handled
+---
 
-### Automated responses
+## Core Engineering Boundaries
 
-- **FAQ.** A match selects a published answer. The runtime checks the version and whether the answer applies to the request.
-- **Standard operating procedure (SOP).** A workflow collects required fields across turns, asks for confirmation, and pauses for human approval where required. The sample workflows do not write to external business systems.
-- **Retrieval-augmented generation (RAG).** An FAQ lookup can fall back to document retrieval only when it returns no candidates and the request passes the eligibility checks. RAG is off by default. To enable it, publish approved documents and build their indexes. The agent reviews each draft before it reaches the customer.
-- **Uncertainty and safety.** When evidence is insufficient or conflicting, the system can ask for clarification or stop safely. It must not claim that a protected action succeeded without a confirmed result.
-- **Optional Jev comparison.** Jev can score the same intent candidates alongside the primary decision process. Its result is recorded for comparison and does not control routing by default.
+CS Agent enforces strict invariants so automation never slips past operational controls:
 
-### Human support
+- **Exact Policy First with Scope Checks**: FAQ hits load the published answer package and validate version and applicability scope. Document retrieval (RAG) is allowed only when FAQ lookup returns no candidates and eligibility checks pass.
+- **Mandatory Human Gate for Generated Knowledge**: RAG is off by default and no domain documents are bundled. When enabled, generated drafts go exclusively to the agent review panel and cannot bypass the output gate. Insufficient or conflicting evidence falls back safely rather than fabricating certainty.
+- **Protected Stateful Procedures**: SOP workflows handle multi-turn slot collection, confirmation, and approval pauses; bundled examples never perform writes against external systems.
+- **Strict Separation Between Single-Turn Review and Live Takeover**: RAG draft review and SOP write approval are lightweight **HITL review gates** where AI retains session control and returns to automated handling immediately after review without consuming live-chat seats. Human takeover (`CONVERSATION_HANDOFF`) transfers full session control through the dispatch queue with concurrency limits, pausing automatic AI replies while Copilot suggestions remain opt-in and never auto-send; closing a conversation releases the slot and generates an editable wrap-up.
+- **Non-Intrusive Shadow Evaluation**: Optional Jev intent scoring runs strictly in shadow mode for side-by-side comparison and does not alter live routing by default.
+- **Strict Identity & Session Hygiene**: Self-registration requires matching an existing server-side customer profile; access tokens are short-lived while refresh tokens enforce rotation, revocation, and reuse detection; signing out takes agents off duty.
 
-A request for a person enters the dispatch queue. The system tracks agent capacity, invitations, timeouts, reassignment, and release, and records changes for audit.
+---
 
-During a handoff, automatic replies pause. The agent can request a Copilot suggestion, edit it, and decide whether to send it. Closing the conversation releases the assignment and produces a structured summary the agent can edit and confirm.
+## 5-Minute Quick Start
 
-### Accounts and sessions
+> **UI Language Note**: The workbench UI and bundled generic sample FAQs use Chinese. Step 4 below provides the exact UI labels and a sample question you can paste directly.
 
-Registration requires a match with an existing customer profile. The server verifies the match before activating the account. The browser cannot choose an arbitrary customer ID.
+### 1. Requirements
 
-Access tokens are short-lived. The server rotates refresh tokens, detects reuse, and supports revocation. Signing out also takes the agent off duty.
+Install **Docker Desktop**, or Docker Engine with a Docker Compose version supporting `include` and `--wait`. Run all commands from the **repository root**.
 
-## Requirements
+> No local Python, uv, Node.js, or OpenSSL installation is required: [`Dockerfile`](Dockerfile) installs Python dependencies and downloads `Qwen/Qwen3-Embedding-0.6B`, while [`Dockerfile.web`](Dockerfile.web) builds the frontend and generates local dev TLS certificates automatically.
 
-- Docker Desktop or Docker Engine with Docker Compose
-- [uv](https://docs.astral.sh/uv/) and CPython 3.11–3.13
-- Node.js and npm
-- OpenSSL
-
-Run the shell commands from the repository root. The first build downloads container images, Python and frontend dependencies, and the embedding model. Download time and disk use depend on network speed and local caches.
-
-## Configuration
+### 2. Configure `.env`
 
 ```bash
 cp -n .env.example .env
 ```
 
-If you already have a `.env` file, compare it with the template and add missing settings. New deployments use the Compose project name `cs-agent-community`. For an existing deployment, check `docker compose ls` and keep its original `COMPOSE_PROJECT_NAME`. Changing it can start a separate instance with empty volumes.
+Edit `.env` for your environment (`.env` is git-ignored; never commit real secrets):
 
-If you run multiple instances on the same machine, assign distinct host ports and update `DATABASE_URL`, `REDIS_URL`, and `MILVUS_URI` for the scripts that run on the host.
+| Group | Settings | Notes |
+| --- | --- | --- |
+| **Auth & Internal Secrets (Required)** | `BFF_JWT_SECRET`, `AI_RUNTIME_INTERNAL_TOKEN` | Generate independent random secrets for token signing and service-to-service auth |
+| **Storage (Required)** | `POSTGRES_PASSWORD`, `MINIO_ROOT_PASSWORD`, `DATABASE_URL` | Use a long random hexadecimal password for PostgreSQL (Compose embeds it in the connection URL) and match it in `DATABASE_URL` |
+| **Language Model (Recommended)** | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | OpenAI-compatible endpoint; note that a rule or exact FAQ match does not verify your LLM connection |
+| **Optional Providers** | `DASHSCOPE_API_KEY` / `TYPESAFE_API_KEY` | Cloud RAG reranking and Jev shadow intent comparison (both off by default) |
 
-| Purpose | Settings |
+<details>
+<summary>Expand: Multi-instance deployments, upgrades, and session token lifetimes</summary>
+
+- **Project name & volumes**: New deployments default to `COMPOSE_PROJECT_NAME=cs-agent-community`. For an existing deployment, check `docker compose ls` and retain its original project name to avoid attaching to empty volumes. Assign distinct host ports when running multiple instances on one machine (update ports in `DATABASE_URL`, `REDIS_URL`, and `MILVUS_URI` only when running host-side dev scripts).
+- **MinIO image updates**: If an existing `.env` points to an unpullable legacy MinIO tag, compare `MINIO_IMAGE` against [`.env.example`](.env.example) and back up data before upgrading.
+- **Enabling RAG**: In addition to configuring generation and reranking keys, publish approved documents and build their Milvus indexes before turning RAG on.
+- **Session lifetimes**: `BFF_JWT_TTL_SECONDS` sets access token lifetime; `BFF_REFRESH_TTL_SECONDS` and `BFF_REFRESH_IDLE_SECONDS` cap total duration and inactivity. The browser keeps refresh tokens only in the current tab's `sessionStorage`, while the database stores a one-way digest.
+
+</details>
+
+### 3. Build, Initialize, and Start
+
+```bash
+docker compose up -d --build --wait
+```
+
+This single command:
+1. Loads [`infra/docker/compose.yaml`](infra/docker/compose.yaml) via [`compose.yaml`](compose.yaml) and starts PostgreSQL, Redis, etcd, MinIO, and Milvus;
+2. Runs the one-time [`bootstrap`](scripts/bootstrap_all.py) job to apply migrations and—**only when PostgreSQL content tables, Redis, and Milvus are all empty**—publish generic sample FAQs, policy answers, intents, and SOPs and build local embedding indexes (existing complete installations are reused safely);
+3. Starts all 11 long-running services, with Nginx generating a self-signed dev certificate into a named volume on first start.
+
+> Initial vector indexing typically takes 1–3 minutes; follow progress in another terminal via `docker compose logs -f bootstrap`. Verify with `docker compose ps -a`: expect 10 `healthy` services, a running `bff-recovery` worker (no HTTP health port), and `bootstrap` at `Exited (0)`.  
+> **URL**: <https://localhost:8443> (accept the self-signed dev certificate warning; <http://localhost:8080> redirects to HTTPS).
+
+#### Routine Operations
+
+| Operation | Command |
 | --- | --- |
-| Authentication and internal requests | Generate separate random secrets for `BFF_JWT_SECRET` and `AI_RUNTIME_INTERNAL_TOKEN`. |
-| Storage | Set `POSTGRES_PASSWORD` and `MINIO_ROOT_PASSWORD`. Use the same PostgreSQL password in `DATABASE_URL`. |
-| Language model | Set `LLM_BASE_URL`, `LLM_MODEL`, and `LLM_API_KEY` for your provider. A successful rule or FAQ match does not verify the model connection. |
-| Optional providers | Set `DASHSCOPE_API_KEY` for cloud reranking and `TYPESAFE_API_KEY` for Jev intent comparisons. |
+| Start services or apply updated config | `docker compose up -d` |
+| Rebuild and start after source changes | `docker compose up -d --build --wait` |
+| Stop services (keep containers & data) | `docker compose stop` |
+| Remove containers & network (keep volumes) | `docker compose down` |
 
-Git ignores `.env`. Keep real credentials out of version control. To use RAG, configure generation and reranking in addition to publishing and indexing the documents.
+> ⚠️ If initialization fails due to partial or conflicting state, inspect `bootstrap` logs, project name, and storage consistency—**avoid `docker compose down -v`**, which deletes named volumes.
 
-`BFF_JWT_TTL_SECONDS` controls access token lifetime. `BFF_REFRESH_TTL_SECONDS` limits total session duration, and `BFF_REFRESH_IDLE_SECONDS` limits inactivity. The browser keeps the refresh token in the current tab's session storage. The database stores only a one-way digest.
+### 4. Create Sample Profiles & Accounts and Verify End-to-End
 
-## Initialize and start
+Fresh installations have **no default login credentials**. Self-registration links to an existing server-side customer profile:
 
-```bash
-uv sync --frozen
-./scripts/runtime/start.sh
-```
-
-The [startup script](scripts/runtime/start.sh) starts the data services and runs the [bootstrap module](scripts/bootstrap_all.py) on the host. It applies database migrations, publishes the sample FAQs, intents, and procedures, and builds the Milvus indexes. It then compiles the frontend and uses Compose to build and start the backend. Nginx serves the compiled files using a local certificate.
-
-**Use the startup script for first-time setup.** On an existing installation, a failed version or index check can cause bootstrap to republish content and rebuild indexes. If a data service is unavailable, check its connection and volumes first. For routine restarts with unchanged code and configuration, use the commands below.
-
-- Open <https://localhost:8443>. Your browser will warn you about the local self-signed certificate.
-- <http://localhost:8080> redirects to HTTPS on port 8443. If you change the HTTPS port, open the configured HTTPS address directly.
+**Step 1: Insert a fictional local customer profile** (local dev database only; production deployments sync from your own CRM/business system)
 
 ```bash
-# Stop the services and keep the data volumes.
-./scripts/runtime/stop.sh
-
-# Restart an initialized instance without rebuilding images.
-docker compose --env-file .env -f infra/docker/compose.yaml --profile app up -d --no-build --wait
-```
-
-## Customer profiles and accounts
-
-A **customer profile** identifies the person receiving support. A **login account** authenticates the person using the app. Registration links the two. If you try to register against an empty database, the server cannot find a matching profile.
-
-The [database migration](infra/db/migrations/versions/0002_business_core.py) and [customer data models](services/customer_data/infrastructure/models.py) define the schema.
-
-### 1. Create a local customer profile
-
-Use this fictional example only in an isolated development database. For a deployment, import customer profiles from your own business system.
-
-```bash
-docker compose --env-file .env -f infra/docker/compose.yaml exec -T postgres \
+docker compose exec -T postgres \
   sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
 INSERT INTO business.customer
     (customer_id, display_name, contact_last4, service_level, status)
@@ -129,97 +184,97 @@ ON CONFLICT (customer_id) DO NOTHING;
 SQL
 ```
 
-### 2. Create the customer login
-
-Choose **one** of the following methods for this profile.
-
-**Self-registration.** Select **客户注册** (Customer registration) on the login page. Choose a username and password, enter the exact display name `示例用户` and the last four digits `4821`, then follow the verification prompts. The profile must be active, unique, and unclaimed. The simulated verification code is for local development only. Use a separate verification channel in production.
-
-**Administrator setup.** To create the account in advance, run this command instead.
+**Step 2: Create a customer account (choose A or B) and an agent account**
+- **Option A (Self-registration UI)**: Open <https://localhost:8443>, switch to Registration, enter name `示例用户`, last 4 digits `4821`, choose a username/password, and complete the local dev verification code (replace with a real verification channel in production).
+- **Option B (CLI provisioning)**: Prompts interactively for passwords (reusing `--subject-id` updates credentials; pass multiple `--customer-id` flags to bind multiple customers to one agent):
 
 ```bash
-.venv/bin/python -m scripts.bootstrap.create_identity \
+# Customer account (skip if you already registered via Option A)
+docker compose run --rm --no-deps bootstrap -m scripts.bootstrap.create_identity \
   --subject-id example_customer_user \
   --username example_customer \
   --role CUSTOMER \
   --customer-id example_person
-```
 
-### 3. Create an agent and try a conversation
-
-```bash
-.venv/bin/python -m scripts.bootstrap.create_identity \
+# Agent account bound to the sample customer
+docker compose run --rm --no-deps bootstrap -m scripts.bootstrap.create_identity \
   --subject-id example_support_user \
   --username example_support \
   --role AGENT \
   --customer-id example_person
 ```
 
-The identity commands prompt for a password. Repeat `--customer-id` to give an agent access to multiple customers. Reusing a subject ID updates the account and password.
+**Step 3: 1-Minute Two-Window Walkthrough**
+1. Sign in as the customer and the agent in two separate browser sessions (normal + incognito). In the agent workspace under **人工接待**, click **开始接待** to go on duty.
+2. **Test automated FAQ**: Start a new customer conversation and paste `忘记登录密码怎么办？` — confirm the reply guides the user to reset the password via official channels.
+3. **Test dispatch, takeover & Copilot Diff**: Request human support as the customer → accept the offer as the agent → click **✦ 生成参考建议** to view the Copilot suggestion in the right-rail **AI建议** tab, fill it into the composer, edit a few words to observe live Diff highlighting, and send the reply. Check **辅助与小结** to see the preserved original AI draft with its adoption status, then end the conversation to review the structured wrap-up.
 
-1. Sign in as the customer and agent in separate browser sessions. In the agent workspace, open **人工接待** (Human support) and select **开始接待** (Go online).
-2. As the customer, start a conversation and paste `忘记登录密码怎么办？` (“I forgot my password. What should I do?”). The published FAQ should direct you to the official password reset process.
-3. Select **申请人工服务** (Request human support) and enter a reason. Accept the invitation as the agent and send a message. Check that it appears in the customer chat.
+---
 
-## Included content
+## Repository Layout and Development
 
-- [`data/knowledge/faq_variants.json`](data/knowledge/faq_variants.json) contains alternative phrasings for the sample FAQs.
-- [`scripts/bootstrap/`](scripts/bootstrap) contains the review, publication, and indexing steps.
-- [`scripts/bootstrap_all.py`](scripts/bootstrap_all.py) runs those steps in order.
-
-The default setup creates no customer records, logins, or domain knowledge base. Supply your own documents, parent passages, child chunks, and domain data when integrating RAG.
-
-## Common checks
-
-```bash
-# Check service status.
-docker compose --env-file .env -f infra/docker/compose.yaml --profile app ps
-
-# Check the database migration head.
-uv run alembic heads
-
-# Check Python code.
-uv run ruff check services shared prompts scripts infra/db/migrations
-
-# Build the frontend.
-npm --prefix frontend/workbench ci
-npm --prefix frontend/workbench run build
-```
-
-For a failed request, check the BFF, AI Runtime, Customer Data, Quality, PostgreSQL, Redis, and Milvus logs and status together. The browser message alone may not identify the cause.
-
-If a customer sees **等待接入** (Waiting for an agent), check the dispatch queue, current assignment, and event history. Verify that the agent has access to the customer, is online, and has capacity. An invitation may still be pending or may have expired and returned to the queue.
-
-## Repository layout
+<details>
+<summary>Expand: Repository tree & bundled default content</summary>
 
 ```text
-assets/                 Architecture diagrams
-data/knowledge/         Sample FAQ phrasings
-frontend/workbench/     Vue customer and agent interfaces
-infra/db/               Alembic migrations
-infra/docker/           Compose, Nginx, and local infrastructure
-prompts/                Model prompts
-scripts/bootstrap/      Content initialization
-scripts/maintenance/    Maintenance and index rebuild tools
-scripts/runtime/        Start and stop scripts
-services/               Application services
-shared/                 Shared contracts and utilities
+cs-agent/
+├── assets/                 Architecture diagrams (ZH & EN)
+├── compose.yaml            Root Docker Compose entry point
+├── Dockerfile              Unified backend image (Python + Qwen3-Embedding-0.6B)
+├── Dockerfile.web          Frontend build and Nginx TLS image
+├── data/knowledge/         Generic sample FAQ variants (faq_variants.json)
+├── frontend/workbench/     Vue 3 customer chat and agent workspace
+├── infra/
+│   ├── db/                 Alembic database migrations
+│   └── docker/             Local Compose, Nginx, and infrastructure configs
+├── prompts/                Centralized controlled prompts
+├── scripts/
+│   ├── bootstrap/          Empty-environment review, publish, and index helpers
+│   ├── bootstrap_all.py    Unified cold-start entry point
+│   ├── maintenance/        Index rebuild and operational utilities
+│   └── runtime/            Start/stop helper scripts
+├── services/               BFF / AI Runtime / Customer Data / Content / Quality
+└── shared/                 Cross-service Pydantic contracts and shared utilities
 ```
 
-## Branch workflow
+**Bundled content**: Only generic sample FAQs ([`faq_variants.json`](data/knowledge/faq_variants.json)) and cold-start bootstrap scripts are included—no customer records, default credentials, or domain knowledge bases.
 
-Develop on `dev` and push changes there first. After review and verification, merge into `main` through a pull request or a controlled merge. Keep `main` ready for deployment or release. Do not commit secrets, runtime logs, or local caches to either branch.
+</details>
 
-## Production deployment
+### Common Checks & Troubleshooting
 
-The local Compose setup is intended for development and single-host testing. Before deploying to production, take the following steps.
+```bash
+# 1. Inside containers (no local Python / Node required)
+docker compose ps -a                                            # Inspect service health
+docker compose run --rm --no-deps bootstrap -m alembic heads    # Check Alembic migration head
 
-- Use managed secrets, trusted certificates, network isolation, and least-privilege accounts.
-- Define access controls and audit requirements for customer data. Review which data may leave your environment when calling external model and decision providers.
-- Set up monitoring, alerts, backups, recovery procedures, capacity planning, staged rollouts, and rollback.
-- Calibrate retrieval thresholds and safety checks against your own content and traffic.
-- For operations that change external systems, implement idempotency, status checks, compensating actions, and human review.
+# 2. Source development (requires local uv / Node.js)
+uv run ruff check services shared prompts scripts infra/db/migrations
+npm --prefix frontend/workbench ci && npm --prefix frontend/workbench run build
+```
+
+> **Troubleshooting tip**: Always cross-check BFF, AI Runtime, Customer Data, Quality, PostgreSQL, Redis, and Milvus rather than relying on UI messages alone. A "waiting for agent" status does not necessarily mean dispatch failed—check customer-agent authorization bindings, agent online status, remaining slot capacity, or pending offer timeouts.
+
+### Branch Workflow
+
+- `dev` is the active development branch; commit and push feature changes to `dev` first.
+- Merge into `main` only through Pull Requests or reviewed controlled merges after verification.
+- Keep `main` deployable and release-ready; never commit credentials, logs, or local caches to any branch.
+
+---
+
+## Security and Production Checklist
+
+Local Docker Compose is built for evaluation and single-host development, **not production deployment**. Before going live:
+
+- [ ] Replace local secrets and self-signed certs with a KMS/secrets manager, CA-issued TLS certificates, network isolation, and least-privilege DB accounts.
+- [ ] Establish authorization, audit logging, and data-egress approvals for customer data, external LLMs, and decision services.
+- [ ] Set up monitoring, alerts, backup/restore drills, capacity planning, canary rollouts, and rollback runbooks.
+- [ ] Recalibrate vector retrieval thresholds, reranking gates, and safety guardrails against your own approved corpus and traffic.
+- [ ] Add idempotency keys, status reconciliation, compensation flows, and human review gates before connecting real write APIs.
+
+---
 
 ## License
 
-[Apache License 2.0](LICENSE)
+Licensed under the [Apache License 2.0](LICENSE).

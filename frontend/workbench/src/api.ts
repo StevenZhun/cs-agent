@@ -445,6 +445,7 @@ export async function sendAgentDirectMessage(
   conversationId: string,
   content: string,
   idempotencyKey: string,
+  recommendationId: string | null,
 ): Promise<ConversationMessage> {
   return (
     await call<{ data: ConversationMessage }>(
@@ -452,7 +453,10 @@ export async function sendAgentDirectMessage(
       {
         method: 'POST',
         headers: { 'Idempotency-Key': idempotencyKey },
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({
+          content,
+          copilot_recommendation_id: recommendationId,
+        }),
       },
     )
   ).data

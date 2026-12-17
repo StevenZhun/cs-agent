@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useConversationDraft } from './useConversationDraft'
 import {
   IconAttachment,
   IconDown,
@@ -28,12 +29,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   start: []
   refresh: []
-  send: [content: string, selection: ModelSelection]
+  send: [content: string, selection: ModelSelection, onSent: () => void]
   refreshTurn: []
 }>()
 
-const draft = ref('')
-const submittedText = ref('')
+const { draft, clearOnSuccess } = useConversationDraft(
+  () => props.conversation?.conversation_id,
+)
 const messageList = ref<HTMLElement | null>(null)
 const showScrollToBottom = ref(false)
 const followLatestMessage = ref(true)
@@ -85,17 +87,6 @@ watch(
       animatedMessageIds.value.push(...incoming.map((item) => item.message_id))
       replyArrived.value = true
     }
-    if (
-      submittedText.value &&
-      messages.some(
-        (message) =>
-          message.role === 'CUSTOMER' &&
-          message.content === submittedText.value,
-      )
-    ) {
-      draft.value = ''
-      submittedText.value = ''
-    }
     await nextTick()
     if (followLatestMessage.value) scrollToBottom('auto')
     updateScrollPosition()
@@ -119,13 +110,17 @@ watch(
 function submit() {
   const content = draft.value.trim()
   if (!content || props.sending || props.pending) return
-  submittedText.value = content
   replyArrived.value = false
   requestSentHere.value = true
-  emit('send', content, {
-    conversation_model_profile: conversationModelProfile.value,
-    decision_mode: decisionMode.value,
-  })
+  emit(
+    'send',
+    content,
+    {
+      conversation_model_profile: conversationModelProfile.value,
+      decision_mode: decisionMode.value,
+    },
+    clearOnSuccess(),
+  )
 }
 
 /** 等待提示和逐字输出都跟随最新消息，但不打断正在翻看历史的客户。 */

@@ -44,3 +44,40 @@ def validate_chat_request_budget(
     if estimated_input_tokens + output_reserve > context_window_tokens:
         raise ModelContextWindowExceeded(estimated_input_tokens)
     return estimated_input_tokens
+
+
+def extract_cached_input_tokens(usage: Mapping[str, Any] | None) -> int | None:
+    """从各主流模型供应商 usage 中提取前缀缓存命中的输入 Token 数。
+
+    兼容：
+    - DeepSeek 原生：`prompt_cache_hit_tokens`
+    - OpenAI / 百炼 OpenAI 兼容：`prompt_tokens_details.cached_tokens`
+    - 百炼原生：`cached_tokens` 或 `input_tokens_details.cached_tokens`
+    - Anthropic：`cache_read_input_tokens`
+    """
+
+    if not isinstance(usage, Mapping):
+        return None
+
+    def _valid_int(value: Any) -> int | None:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, int) and value >= 0:
+            return value
+        if isinstance(value, float) and value.is_integer() and value >= 0:
+            return int(value)
+        return None
+
+    for key in ("prompt_cache_hit_tokens", "cache_read_input_tokens", "cached_tokens"):
+        parsed = _valid_int(usage.get(key))
+        if parsed is not None:
+            return parsed
+
+    for detail_key in ("prompt_tokens_details", "input_tokens_details"):
+        details = usage.get(detail_key)
+        if isinstance(details, Mapping):
+            parsed = _valid_int(details.get("cached_tokens"))
+            if parsed is not None:
+                return parsed
+
+    return None

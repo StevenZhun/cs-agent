@@ -45,6 +45,22 @@ class AiRuntimeClient:
         self._execute_timeout_seconds = execute_timeout_seconds
         self._inspect_timeout_seconds = inspect_timeout_seconds
 
+    @staticmethod
+    def _validated_result(
+        request: ExecuteGraphTurnRequest, response: httpx.Response
+    ) -> ExecuteGraphTurnResponse:
+        """核对会话、线程和本次执行编号，避免把其他请求的结果保存到当前会话。"""
+
+        result = ExecuteGraphTurnResponse.model_validate(response.json())
+        if (
+            result.conversation_id != request.conversation_id
+            or result.thread_id != request.thread_id
+            or result.turn_id != request.turn_id
+            or result.run_id != request.run_id
+        ):
+            raise RuntimeExecutionUncertain("AI Runtime returned mismatched identities")
+        return result
+
     async def execute(self, request: ExecuteGraphTurnRequest) -> ExecuteGraphTurnResponse:
         """请求 Runtime 执行图，并核对返回结果是否仍属于同一个 Run。"""
 
@@ -67,15 +83,7 @@ class AiRuntimeClient:
                         status_code=response.status_code,
                     )
                 response.raise_for_status()
-                result = ExecuteGraphTurnResponse.model_validate(response.json())
-                if (
-                    result.conversation_id != request.conversation_id
-                    or result.thread_id != request.thread_id
-                    or result.turn_id != request.turn_id
-                    or result.run_id != request.run_id
-                ):
-                    raise RuntimeExecutionUncertain("AI Runtime returned mismatched identities")
-                return result
+                return self._validated_result(request, response)
         except RuntimeExecutionRejected:
             raise
         except (httpx.HTTPError, ValueError, ValidationError) as error:
@@ -105,7 +113,7 @@ class AiRuntimeClient:
                         status_code=response.status_code,
                     )
                 response.raise_for_status()
-                return ExecuteGraphTurnResponse.model_validate(response.json())
+                return self._validated_result(request, response)
         except RuntimeExecutionRejected:
             raise
         except (httpx.HTTPError, ValueError, ValidationError) as error:

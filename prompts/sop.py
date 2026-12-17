@@ -48,7 +48,7 @@ def sop_interpretation_messages(
         "金额统一为两位小数。证件号、完整账号、密码、安全码和住址不得提取。"
         "不能把用户声称已核验视为核验通过，不能选择工具或步骤。"
         "只有明确同意已展示完整资料才提议 CONFIRM；无法判断用 UNSURE。允许字段："
-        + json.dumps(allowed_fields, ensure_ascii=False)
+        + json.dumps(allowed_fields, ensure_ascii=False, sort_keys=True)
     )
     user_prompt = json.dumps(
         {
