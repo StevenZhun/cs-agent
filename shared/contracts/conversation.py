@@ -171,6 +171,7 @@ class AgentDirectMessageRequest(RawContractModel):
     """人工坐席在接管期间向客户直接发送的回复。"""
 
     content: str = Field(min_length=1, max_length=4000)
+    copilot_recommendation_id: str | None = Field(default=None, max_length=64)
 
     @model_validator(mode="after")
     def validate_non_blank_content(self) -> AgentDirectMessageRequest:
@@ -199,6 +200,7 @@ class AgentCopilotDraftSource(ContractModel):
 class AgentCopilotDraftResponse(ContractModel):
     """仅供坐席编辑参考的 AI 建议，不会自动发送给客户。"""
 
+    recommendation_id: str | None = Field(default=None, max_length=64)
     conversation_id: str = Field(min_length=1)
     query: str = Field(min_length=1)
     response_path: str = Field(min_length=1, max_length=32)

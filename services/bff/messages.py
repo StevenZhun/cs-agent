@@ -11,7 +11,8 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from services.bff.errors import AppError
 from services.bff.infrastructure.idempotency import PostgresIdempotencyExecutor
@@ -38,15 +39,17 @@ from shared.contracts.enums import (
     DecisionMode,
     DecisionProfile,
     FaqMatchStatus,
+    IntentDecisionStatus,
     MessageRole,
     QualityAction,
     ResponsePath,
     RunStatus,
+    SopExecutionStatus,
     TurnStatus,
 )
 from shared.contracts.quality import QualityDecision
 from shared.contracts.recommendation import AnswerSource, Escalation, RecommendationResult
-from shared.contracts.routing import RoutingDecision
+from shared.contracts.routing import IntentDecision, RoutingDecision
 from shared.contracts.runtime import (
     ChatHistoryMessage,
     DecisionSummary,
@@ -80,6 +83,8 @@ logger = logging.getLogger(__name__)
 
 class MessageAcceptanceRepositoryPort(Protocol):
     """客户消息受理、运行恢复和终态持久化所需的仓储能力。"""
+
+    _session_factory: async_sessionmaker[AsyncSession]
 
     async def claim_expired_run(self) -> tuple[ExecuteGraphTurnRequest, int] | None:
         """接管一条到期运行，并返回原请求与新的接管版本。"""
@@ -140,6 +145,10 @@ class GraphExecutionPort(Protocol):
     """客户消息服务调用图执行和只读检查所需的最小方法约定。"""
 
     async def execute(self, request: ExecuteGraphTurnRequest) -> ExecuteGraphTurnResponse: ...
+
+    async def execute_copilot(
+        self, request: ExecuteGraphTurnRequest
+    ) -> ExecuteGraphTurnResponse: ...
 
     async def inspect(self, request: ExecuteGraphTurnRequest) -> InspectGraphTurnResponse: ...
 
@@ -508,6 +517,7 @@ class CustomerMessageService:
             ConversationModel,
             ConversationThreadMappingModel,
             DispatchAssignmentModel,
+            RecommendationRecordModel,
             TurnRecordModel,
         )
         from services.bff.security import Role, authorize_roles
@@ -610,6 +620,37 @@ class CustomerMessageService:
             )
             conv.updated_at = now
             await session.flush()
+            # 采纳标记与客户可见消息在同一事务提交，始终保留原稿正文。
+            rec_id = payload.copilot_recommendation_id
+            if rec_id:
+                row = await session.scalar(
+                    sa_select(RecommendationRecordModel)
+                    .where(
+                        RecommendationRecordModel.recommendation_id == rec_id,
+                        RecommendationRecordModel.conversation_id == conversation_id,
+                        RecommendationRecordModel.status == "RELEASED",
+                    )
+                    .with_for_update()
+                )
+                if not rec_id.startswith("rec_cop_") or row is None:
+                    raise AppError(
+                        code="COPILOT_DRAFT_UNAVAILABLE",
+                        message="参考建议已被采用或不属于当前会话，请重新核对后发送",
+                        status_code=409,
+                    )
+                original = RecommendationResult.model_validate(row.payload)
+                row.status = "SENT"
+                row.payload = original.model_copy(
+                    update={
+                        "review_status": "SENT",
+                        "review_action": "APPROVE"
+                        if original.answer.strip() == content
+                        else "EDIT",
+                        "reviewed_at": now,
+                        "final_message_id": message_id,
+                        "notices": ("坐席已发送回复，此处保留 AI 原稿供核对。",),
+                    }
+                ).model_dump(mode="json")
             await append_event(
                 session,
                 conversation_id=conversation_id,
@@ -635,11 +676,41 @@ class CustomerMessageService:
             subject_id=principal.subject_id,
             operation=f"AGENT_DIRECT_MESSAGE:{conversation_id}",
             idempotency_key=idempotency_key,
-            request_payload={"conversation_id": conversation_id, "content": content},
+            request_payload={
+                "conversation_id": conversation_id,
+                **payload.model_dump(exclude_none=True),
+                "content": content,
+            },
             response_status=201,
             mutation=mutation,
         )
         return ConversationMessage.model_validate(result.response_body), result.replayed
+
+    async def _is_read_only_answer(self, terminal: GraphTerminalSnapshot) -> bool:
+        """仅保留已完成且能按发布模板复核的只读结果，补槽或审批仍交由坐席处理。"""
+
+        progress = terminal.sop_progress
+        results = terminal.business_tool_results
+        if (
+            progress is None
+            or progress.status is not SopExecutionStatus.COMPLETED
+            or terminal.business_operation is not None
+            or terminal.pending_sop_lookup is not None
+            or not results
+            or any(
+                item.status != "SUCCEEDED" or item.sop_execution_id != progress.sop_execution_id
+                for item in results
+            )
+        ):
+            return False
+        try:
+            release = await load_sop_release(self._sop_redis, terminal.sop_release_version)
+            config = SopConfig.model_validate(release["definitions"][progress.sop_id])
+            return config.version == progress.sop_version and terminal.content == render_tool_reply(
+                config, progress, results, terminal.reason_code
+            )
+        except (ValueError, RedisError, KeyError, TypeError):
+            return False
 
     async def generate_copilot_draft(
         self,
@@ -654,7 +725,11 @@ class CustomerMessageService:
 
         from sqlalchemy import select as sa_select
 
-        from services.bff.infrastructure.models import ChatHistoryMessageModel
+        from services.bff.infrastructure.models import (
+            ChatHistoryMessageModel,
+            DispatchAssignmentModel,
+            RecommendationRecordModel,
+        )
         from services.bff.security import Role, authorize_roles
 
         authorize_roles(principal, {Role.AGENT, Role.ADMIN})
@@ -665,18 +740,25 @@ class CustomerMessageService:
                 code="OBJECT_ACCESS_DENIED", message="无权访问该会话对象", status_code=403
             )
 
-        query_text = (payload.query or "").strip()
-        if not query_text:
-            session_factory = getattr(self._repository, "_session_factory", None)
-            if session_factory is None:
-                raise AppError(
-                    code="COPILOT_QUERY_REQUIRED",
-                    message="未找到可用的客户提问，请传入参考问题文本",
-                    status_code=400,
+        session_factory = self._repository._session_factory
+        async with session_factory() as session:
+            assignment = sa_select(DispatchAssignmentModel.assignment_id).where(
+                DispatchAssignmentModel.conversation_id == conversation_id,
+                DispatchAssignmentModel.status == "ACTIVE",
+            )
+            if Role.ADMIN not in principal.roles:
+                assignment = assignment.where(
+                    DispatchAssignmentModel.agent_subject_id == principal.subject_id
                 )
-            async with session_factory() as session:
-                latest_q = await session.scalar(
-                    sa_select(ChatHistoryMessageModel.content)
+            if not await session.scalar(assignment.limit(1)):
+                raise AppError(
+                    code="AGENT_TAKEOVER_REQUIRED",
+                    message="请先接管当前会话，再生成参考建议",
+                    status_code=409,
+                )
+            latest = (
+                await session.execute(
+                    sa_select(ChatHistoryMessageModel.content, ChatHistoryMessageModel.turn_id)
                     .where(
                         ChatHistoryMessageModel.conversation_id == conversation_id,
                         ChatHistoryMessageModel.role == MessageRole.CUSTOMER.value,
@@ -687,7 +769,10 @@ class CustomerMessageService:
                     )
                     .limit(1)
                 )
-            query_text = (latest_q or "").strip()
+            ).first()
+        # 坐席自拟的问题不能冒充客户原文，只有能定位到客户提问的建议才记入该轮。
+        query_text = (payload.query or (latest[0] if latest else "")).strip()
+        latest_turn_id = latest[1] if latest and latest[0].strip() == query_text else None
         if not query_text:
             raise AppError(
                 code="COPILOT_NO_CUSTOMER_QUERY",
@@ -707,11 +792,8 @@ class CustomerMessageService:
             message_id=f"msg_cop_{uuid4().hex[:16]}",
         )
         try:
-            copilot_fn = getattr(self._graph, "execute_copilot", None)
-            if callable(copilot_fn):
-                executed = await copilot_fn(ephemeral_request)
-            else:
-                executed = await self._graph.execute(ephemeral_request)
+            # 隔离接口不可用时终止建议生成，避免误走正式客户流程。
+            executed = await self._graph.execute_copilot(ephemeral_request)
         except Exception as cause:
             logger.warning("Copilot draft generation failed: %s", cause)
             raise AppError(
@@ -752,6 +834,10 @@ class CustomerMessageService:
                         excerpt=draft_text[:300],
                     )
                 )
+        elif terminal.response_path is ResponsePath.SOP and await self._is_read_only_answer(
+            terminal
+        ):
+            note = "已按发布的只读查询结果生成参考建议，请核对后再发送。"
         elif terminal.response_path in {ResponsePath.SOP, ResponsePath.CLARIFICATION}:
             path_label = "AGENT_GUIDANCE"
             draft_text = (
@@ -765,15 +851,113 @@ class CustomerMessageService:
         else:
             note = "AI 未命中确切依据或触发安全边界，请人工核对后回复。"
 
+        now = datetime.now(UTC)
+        recommendation_id = None
+        if latest_turn_id and draft_text.strip():
+            quality = evaluate_output_content(draft_text, decision_id=f"copilot_{uuid4().hex}")
+            if quality.action is QualityAction.PASS:
+                rec_id = f"rec_cop_{uuid4().hex}"
+                try:
+                    record = self._copilot_recommendation(
+                        ephemeral_request.model_copy(update={"turn_id": latest_turn_id}),
+                        executed,
+                        quality,
+                        rec_id,
+                        draft_text,
+                        path_label,
+                    )
+                    async with session_factory() as session, session.begin():
+                        session.add(
+                            RecommendationRecordModel(
+                                recommendation_id=rec_id,
+                                conversation_id=conversation_id,
+                                turn_id=latest_turn_id,
+                                status="RELEASED",
+                                trace_id=trace_id,
+                                payload=record.model_dump(mode="json"),
+                                created_at=now,
+                            )
+                        )
+                    recommendation_id = rec_id
+                except (SQLAlchemyError, ValueError):
+                    logger.warning("副驾驶建议未保存，trace_id=%s", trace_id)
+                    note = "本次建议未保存，仍可编辑后手动发送。"
+
         return AgentCopilotDraftResponse(
+            recommendation_id=recommendation_id,
             conversation_id=conversation_id,
             query=query_text,
             response_path=path_label,
             draft_text=draft_text,
             sources=tuple(sources),
             note=note,
-            generated_at=datetime.now(UTC),
+            generated_at=now,
         )
+
+    def _copilot_recommendation(
+        self,
+        request: ExecuteGraphTurnRequest,
+        executed: ExecuteGraphTurnResponse,
+        quality: QualityDecision,
+        recommendation_id: str,
+        draft_text: str,
+        path_label: str,
+    ) -> RecommendationResult:
+        """把参考建议挂到客户原提问，保留可核验的依据，不创建正式审核停点。"""
+
+        terminal = executed.terminal
+        routing = executed.routing_decision
+        trace = executed.routing_trace
+        notices = ("仅供坐席参考，未自动发送给客户。",)
+        if routing is not None and trace is not None and path_label in {"FAQ", "RAG"}:
+            build = self._rag_recommendation if path_label == "RAG" else self._faq_recommendation
+            result = build(request, terminal, routing, trace, quality)
+            return result.model_copy(
+                update={
+                    "recommendation_id": recommendation_id,
+                    "answer": draft_text,
+                    "review_status": "RELEASED",
+                    "review_expires_at": None,
+                    "notices": notices,
+                }
+            )
+
+        # 护栏和控制命令可能在路由前结束。缺少依据时只保存人工参考，不冒充知识命中。
+        is_query = path_label == "SOP" and terminal.sop_progress is not None
+        return RecommendationResult(
+            request_id=request.request_id,
+            trace_id=request.trace_id,
+            recommendation_id=recommendation_id,
+            conversation_id=request.conversation_id,
+            turn_id=request.turn_id,
+            response_path=ResponsePath.SOP if is_query else ResponsePath.HUMAN,
+            sop_progress=terminal.sop_progress if is_query else None,
+            intent_decision=(
+                routing.intent_decision
+                if routing is not None
+                else IntentDecision(
+                    status=IntentDecisionStatus.UNKNOWN, catalog_version="copilot-fallback"
+                )
+            ),
+            decision_summary=(
+                DecisionSummary(
+                    decision_id=trace.decision_id,
+                    active_profile=trace.active_profile,
+                    fallback_from=trace.fallback_from,
+                    fallback_reason=trace.fallback_reason,
+                )
+                if trace is not None
+                else DecisionSummary(
+                    decision_id=f"copilot:{executed.turn_id}",
+                    active_profile=DecisionProfile.BASELINE,
+                )
+            ),
+            answer=draft_text,
+            quality_decision=quality,
+            escalation=Escalation(required=False),
+            notices=notices,
+        )
+
     async def recover_one(self) -> bool:
         """接管超时 Run；已有结果就补记，未完成则沿用已保存指令和原操作编号恢复。"""
 

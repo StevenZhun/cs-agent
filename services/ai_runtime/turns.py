@@ -540,11 +540,38 @@ class RuntimeTurnProcessor:
 
         retrieval_payload = state.get("rag_retrieval")
         draft_payload = state.get("rag_draft")
-        rag_requires_review = bool(
-            state.get("terminal_response_path") == "RAG" and draft_payload
+        # 只读建议不写入正式会话的检查点，审核标记只对应本轮生成的草稿。
+        draft = (
+            RagDraft.model_validate(draft_payload)
+            if state.get("terminal_response_path") == "RAG"
+            and state.get("rag_generation_turn_id") == request.turn_id
+            and draft_payload
+            else None
         )
+        # 只传递本次隔离执行产生的只读结果，不能把旧轮次或其他客户的数据带入建议。
+        tool_results = ()
+        if (
+            state.get("terminal_response_path") == "SOP"
+            and state.get("business_operation") is None
+            and state.get("pending_sop_lookup") is None
+        ):
+            try:
+                tool_results = await load_tool_results(
+                    state, getattr(self._runtime, "artifact_repository", None)
+                )
+            except ValueError as error:
+                raise RuntimeTurnError("无法核验本次只读查询的结果") from error
+            if any(
+                result.customer_id != row[0]
+                or result.trace_id != request.trace_id
+                or result.conversation_id != request.conversation_id
+                or result.turn_id != request.turn_id
+                or result.run_id != request.run_id
+                for result in tool_results
+            ):
+                raise RuntimeTurnError("只读结果与当前客户或执行记录不一致")
         terminal = GraphTerminalSnapshot(
-            graph_interrupted=rag_requires_review,
+            graph_interrupted=draft is not None,
             business_operation=(
                 state.get("business_operation")
                 if state.get("terminal_response_path") == "SOP"
@@ -571,7 +598,7 @@ class RuntimeTurnProcessor:
                 if state.get("terminal_response_path") == "SOP"
                 else None
             ),
-            business_tool_results=(),
+            business_tool_results=tool_results,
             pending_sop_lookup=None,
             sop_lookup_batches=(),
             sop_lookup_selection_events=(),
@@ -592,13 +619,7 @@ class RuntimeTurnProcessor:
                 and retrieval_payload
                 else None
             ),
-            rag_draft=(
-                RagDraft.model_validate(draft_payload)
-                if state.get("terminal_response_path") == "RAG"
-                and state.get("rag_generation_turn_id") == request.turn_id
-                and draft_payload
-                else None
-            ),
+            rag_draft=draft,
             rag_review=None,
         )
         return ExecuteGraphTurnResponse(
