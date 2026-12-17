@@ -494,6 +494,9 @@ class ModelCallRecordModel(Base):
         comment="发送前按最终模型请求载荷估算的输入 Token 数。",
     )
     input_tokens: Mapped[int | None] = mapped_column(Integer, comment="供应商统计的输入 Token 数。")
+    cached_input_tokens: Mapped[int | None] = mapped_column(
+        Integer, comment="供应商统计的前缀缓存命中输入 Token 数。"
+    )
     output_tokens: Mapped[int | None] = mapped_column(
         Integer, comment="供应商统计的输出 Token 数。"
     )

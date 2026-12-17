@@ -13,6 +13,7 @@ from pydantic import Field, model_validator
 from prompts.sop import sop_interpretation_messages
 from services.ai_runtime.model_request import (
     ModelContextWindowExceeded,
+    extract_cached_input_tokens,
     validate_chat_request_budget,
 )
 from services.ai_runtime.query.history import allowed_history_targets
@@ -264,6 +265,7 @@ async def interpret_message(
         status=status,
         estimated_input_tokens=estimated_input_tokens,
         input_tokens=usage_number(usage, "prompt_tokens"),
+        cached_input_tokens=extract_cached_input_tokens(usage),
         output_tokens=usage_number(usage, "completion_tokens"),
         total_tokens=usage_number(usage, "total_tokens"),
         context_window_tokens=settings.llm_context_window_tokens,

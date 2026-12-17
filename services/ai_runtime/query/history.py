@@ -17,6 +17,7 @@ from psycopg import Error as PsycopgError
 from prompts.history_recall import history_recall_system_prompt, history_recall_user_prompt
 from services.ai_runtime.model_request import (
     ModelContextWindowExceeded,
+    extract_cached_input_tokens,
     validate_chat_request_budget,
 )
 from services.ai_runtime.query.message_state import current_summary, prompt_message_dicts
@@ -322,6 +323,7 @@ class HistoryRecallCoordinator:
             status=status,
             estimated_input_tokens=estimated_input_tokens,
             input_tokens=self._number(usage.get("prompt_tokens")),
+            cached_input_tokens=extract_cached_input_tokens(usage),
             output_tokens=self._number(usage.get("completion_tokens")),
             total_tokens=self._number(usage.get("total_tokens")),
             context_window_tokens=self._context_window_tokens,

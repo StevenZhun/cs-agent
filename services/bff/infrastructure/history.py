@@ -596,6 +596,7 @@ class SqlAlchemyChatHistoryRepository:
                         status=model_call.status.value,
                         estimated_input_tokens=model_call.estimated_input_tokens,
                         input_tokens=model_call.input_tokens,
+                        cached_input_tokens=model_call.cached_input_tokens,
                         output_tokens=model_call.output_tokens,
                         total_tokens=model_call.total_tokens,
                         context_window_tokens=model_call.context_window_tokens,
