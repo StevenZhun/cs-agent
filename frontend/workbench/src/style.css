@@ -621,6 +621,7 @@ input {
 }
 .agent-session-filter {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 0 6px;
 }
@@ -1810,4 +1811,38 @@ input {
   .login-card .arco-card-body {
     padding: 30px 26px 24px;
   }
+}
+
+.reply-composer,
+.copilot-pane {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.copilot-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--color-text-2);
+  font-size: 13px;
+}
+.copilot-text {
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--color-fill-1);
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+.copilot-text ins {
+  color: #096a47;
+  background: #d9f8eb;
+}
+.copilot-text del {
+  color: #a12835;
+  background: #ffe7e6;
+}
+.copilot-pane summary {
+  cursor: pointer;
+  color: rgb(var(--primary-6));
 }

@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { IconDown, IconLeft, IconRight } from '@arco-design/web-vue/es/icon'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import AgentReplyComposer from './AgentReplyComposer.vue'
+import { computeTextDiff } from './textDiff'
+import { useConversationDraft } from './useConversationDraft'
 import CustomerDetails from './CustomerDetails.vue'
 import StreamingText from './StreamingText.vue'
 import type {
@@ -77,7 +80,11 @@ const emit = defineEmits<{
   ]
   reclaimDispatch: []
   openDispatchConversation: [customerId: string, conversationId: string]
-  sendDirectReply: [content: string]
+  sendDirectReply: [
+    content: string,
+    recommendationId: string | null,
+    onSent: () => void,
+  ]
   requestCopilotDraft: []
   clearCopilotDraft: []
 }>()
@@ -88,7 +95,19 @@ const pageSize = 8
 const activePanel = ref('customer')
 const processPanelVisible = ref(false)
 const assistanceDraft = ref('')
-const directReplyDraft = ref('')
+const { draft: directReplyDraft, clearOnSuccess } = useConversationDraft(
+  () => props.conversation?.conversation_id,
+)
+const filledSuggestion = ref<AgentCopilotDraft | null>(null)
+const showOriginal = ref(false)
+const edits = computed(() => {
+  if (!filledSuggestion.value || filledSuggestion.value !== props.copilotDraft)
+    return null
+  return computeTextDiff(
+    filledSuggestion.value.draft_text,
+    directReplyDraft.value,
+  )
+})
 const releaseReason = ref('本次人工服务已完成')
 const transferTarget = ref('')
 const transferReason = ref('转交给更合适的坐席继续处理')
@@ -108,7 +127,11 @@ let reviewClockTimer: ReturnType<typeof setInterval> | undefined
 
 const currentActiveAssignment = computed(() => {
   const assignment = props.conversationDispatch?.current_assignment
-  return assignment?.status === 'ACTIVE' ? assignment : null
+  return assignment?.status === 'ACTIVE' &&
+    assignment.conversation_id === props.conversation?.conversation_id &&
+    assignment.agent_subject_id === props.dispatchBoard?.agent.subject_id
+    ? assignment
+    : null
 })
 const peerAgents = computed(
   () =>
@@ -117,18 +140,59 @@ const peerAgents = computed(
     ) ?? [],
 )
 
-/** 人工坐席发送的是权威直聊消息；AI 草稿只负责填充输入框。 */
+watch(
+  () => currentActiveAssignment.value?.assignment_id,
+  () => {
+    filledSuggestion.value = null
+    if (activePanel.value === 'copilot') activePanel.value = 'dispatch'
+    emit('clearCopilotDraft')
+  },
+)
+
+watch(
+  () => props.copilotDraft,
+  () => {
+    filledSuggestion.value = null
+    showOriginal.value = false
+  },
+)
+
+/** 只有显式填入建议后发送，才把这条回复与 AI 原稿关联。 */
 function submitDirectReply(): void {
   const content = directReplyDraft.value.trim()
-  if (!content || props.sendingDirectReply) return
-  emit('sendDirectReply', content)
-  directReplyDraft.value = ''
+  if (!content || props.sendingDirectReply || !currentActiveAssignment.value)
+    return
+  emit(
+    'sendDirectReply',
+    content,
+    filledSuggestion.value?.recommendation_id ?? null,
+    clearOnSuccess(),
+  )
 }
 
-/** 把隔离生成的参考草稿放入输入框，仍需坐席检查后主动发送。 */
+/** 区分经过核验的查询结果和需要坐席继续沟通的提示。 */
+function suggestionLabel(path: string) {
+  if (path === 'SOP') return '只读查询'
+  if (path === 'AGENT_GUIDANCE') return '人工指引'
+  if (path === 'HUMAN') return '人工参考'
+  if (path === 'SAFE_FALLBACK') return '安全提示'
+  return path
+}
+
+function requestSuggestion() {
+  if (!currentActiveAssignment.value || props.copilotLoading) return
+  activePanel.value = 'copilot'
+  emit('requestCopilotDraft')
+}
+
+/** 填入建议后仍由坐席编辑并主动发送。 */
 function useCopilotDraft(): void {
-  if (!props.copilotDraft?.draft_text) return
-  directReplyDraft.value = props.copilotDraft.draft_text
+  const draft = props.copilotDraft
+  if (!draft || draft.conversation_id !== props.conversation?.conversation_id)
+    return
+  filledSuggestion.value = draft
+  directReplyDraft.value = draft.draft_text
+  showOriginal.value = false
 }
 
 /** 释放当前会话时保存原因，便于客户状态与审计事件保持一致。 */
@@ -319,7 +383,7 @@ function openProcessPanel(): void {
   if (props.sopAssistance) processPanelVisible.value = true
 }
 
-/** 返回原来的三个资料标签，保留之前选中的标签和尚未发送的意见。 */
+/** 返回工作台标签页，保留之前选中的标签和尚未发送的意见。 */
 function closeProcessPanel(): void {
   processPanelVisible.value = false
 }
@@ -501,6 +565,26 @@ const visibleConversations = computed(() =>
           : item.status === 'WRAP_UP' || needsManualReview(item),
       ),
 )
+
+const visibleDates = computed(() => {
+  const visible = new Set(visibleConversations.value)
+  return sessionGroups.value
+    .filter((group) => group.items.some((item) => visible.has(item)))
+    .map((group) => group.key)
+})
+const allDatesCollapsed = computed(() =>
+  visibleDates.value.every(isSessionGroupCollapsed),
+)
+
+/** 只切换当前筛选下的日期分组，保留其他分组原来的状态。 */
+function toggleAllDateGroups() {
+  const keys = new Set(collapsedSessionGroups.value)
+  for (const key of visibleDates.value) {
+    if (allDatesCollapsed.value) keys.delete(key)
+    else keys.add(key)
+  }
+  collapsedSessionGroups.value = [...keys]
+}
 
 /** 展开或收起坐席左侧某一天的会话，和客户页保持相同交互。 */
 function toggleSessionGroup(groupKey: string) {
@@ -729,6 +813,15 @@ async function copyRecommendation(recommendation: Recommendation) {
             @click="conversationFilter = 'WRAP_UP'"
             >待确认</a-button
           >
+          <a-button
+            v-if="visibleDates.length"
+            type="text"
+            size="small"
+            :aria-expanded="!allDatesCollapsed"
+            @click="toggleAllDateGroups"
+          >
+            {{ allDatesCollapsed ? '展开' : '收起' }}全部
+          </a-button>
         </div>
         <div class="agent-session-list">
           <template v-for="group in sessionGroups" :key="group.key">
@@ -1248,39 +1341,13 @@ async function copyRecommendation(recommendation: Recommendation) {
 
             <template v-if="currentActiveAssignment">
               <a-divider>回复当前客户</a-divider>
-              <a-textarea
+              <AgentReplyComposer
                 v-model="directReplyDraft"
-                :auto-size="{ minRows: 4, maxRows: 8 }"
-                :max-length="1800"
-                show-word-limit
-                placeholder="输入人工回复；可先生成 AI 参考草稿"
+                :loading="copilotLoading"
+                :sending="sendingDirectReply"
+                @send="submitDirectReply"
+                @generate="requestSuggestion"
               />
-              <a-space wrap>
-                <a-button
-                  :loading="copilotLoading"
-                  @click="$emit('requestCopilotDraft')"
-                  >生成参考建议</a-button
-                >
-                <a-button
-                  type="primary"
-                  :loading="sendingDirectReply"
-                  :disabled="!directReplyDraft.trim()"
-                  @click="submitDirectReply"
-                  >发送人工回复</a-button
-                >
-              </a-space>
-              <a-card v-if="copilotDraft" size="small">
-                <strong>AI 参考草稿</strong>
-                <p>{{ copilotDraft.draft_text }}</p>
-                <a-space>
-                  <a-button size="small" @click="useCopilotDraft"
-                    >填入输入框</a-button
-                  >
-                  <a-button size="small" @click="$emit('clearCopilotDraft')"
-                    >清除</a-button
-                  >
-                </a-space>
-              </a-card>
 
               <a-divider>结束或转交</a-divider>
               <a-input
@@ -1319,6 +1386,83 @@ async function copyRecommendation(recommendation: Recommendation) {
               >
             </template>
           </a-tab-pane>
+          <a-tab-pane
+            v-if="currentActiveAssignment"
+            key="copilot"
+            title="AI建议"
+          >
+            <div class="copilot-pane">
+              <p v-if="copilotLoading" role="status">正在生成参考建议…</p>
+              <template
+                v-else-if="
+                  copilotDraft &&
+                  copilotDraft.conversation_id === conversation?.conversation_id
+                "
+              >
+                <div class="copilot-heading">
+                  <a-tag color="arcoblue">{{
+                    suggestionLabel(copilotDraft.response_path)
+                  }}</a-tag>
+                  <a-button
+                    type="text"
+                    size="small"
+                    @click="$emit('clearCopilotDraft')"
+                    >清除建议</a-button
+                  >
+                </div>
+                <strong>{{ copilotDraft.query }}</strong>
+                <div v-if="edits?.hasChanges" class="copilot-heading">
+                  <span
+                    >新增 {{ edits.addedChars }} 字 · 删除
+                    {{ edits.removedChars }} 字</span
+                  >
+                  <a-button size="small" @click="showOriginal = !showOriginal">
+                    {{ showOriginal ? '查看修改' : 'AI 原文' }}
+                  </a-button>
+                </div>
+                <div
+                  v-if="edits?.hasChanges && !showOriginal"
+                  class="copilot-text"
+                >
+                  <template v-for="(seg, i) in edits.segments" :key="i"
+                    ><ins v-if="seg.type === 'insert'">{{ seg.text }}</ins
+                    ><del v-else-if="seg.type === 'delete'">{{ seg.text }}</del
+                    ><span v-else>{{ seg.text }}</span></template
+                  >
+                </div>
+                <div v-else class="copilot-text">
+                  {{ copilotDraft.draft_text }}
+                </div>
+                <small>{{ copilotDraft.note }}</small>
+                <details v-for="(source, i) in copilotDraft.sources" :key="i">
+                  <summary>{{ source.title }}</summary>
+                  <p>{{ source.excerpt }}</p>
+                </details>
+                <a-button
+                  :disabled="sendingDirectReply || edits?.hasChanges === false"
+                  @click="useCopilotDraft"
+                >
+                  {{
+                    edits
+                      ? edits.hasChanges
+                        ? '还原 AI 原文'
+                        : '已填入'
+                      : '填入输入框'
+                  }}
+                </a-button>
+              </template>
+              <p v-else>
+                点击「生成参考建议」获取针对最近一条客户提问的草稿。建议仅供坐席参考，不会自动发送。
+              </p>
+              <AgentReplyComposer
+                v-model="directReplyDraft"
+                :loading="copilotLoading"
+                :sending="sendingDirectReply"
+                @send="submitDirectReply"
+                @generate="requestSuggestion"
+              />
+            </div>
+          </a-tab-pane>
           <a-tab-pane key="customer" title="客户资料">
             <CustomerDetails
               :context="context"
@@ -1329,7 +1473,7 @@ async function copyRecommendation(recommendation: Recommendation) {
           <a-tab-pane key="knowledge" title="业务知识">
             <a-empty description="当前暂无可查看的业务知识" />
           </a-tab-pane>
-          <a-tab-pane key="assistant" title="辅助建议">
+          <a-tab-pane key="assistant" title="辅助与小结">
             <div v-if="recommendations.length" class="recommendation-list">
               <a-card
                 v-for="item in recommendations"
@@ -1346,8 +1490,27 @@ async function copyRecommendation(recommendation: Recommendation) {
                 "
               >
                 <div class="recommendation-meta">
-                  <a-tag color="arcoblue">{{ item.response_path }}</a-tag>
-                  <a-tag v-if="reviewStatus(item) === 'DRAFT'" color="orange"
+                  <a-tag color="arcoblue">{{
+                    item.response_path === 'SOP' &&
+                    !item.recommendation_id.startsWith('rec_cop_')
+                      ? '业务流程'
+                      : suggestionLabel(item.response_path)
+                  }}</a-tag>
+                  <a-tag
+                    v-if="item.recommendation_id.startsWith('rec_cop_')"
+                    color="arcoblue"
+                  >
+                    {{
+                      item.review_action === 'APPROVE'
+                        ? '已采纳原稿'
+                        : item.review_action === 'EDIT'
+                          ? '修改后采用'
+                          : '仅供参考'
+                    }}
+                  </a-tag>
+                  <a-tag
+                    v-else-if="reviewStatus(item) === 'DRAFT'"
+                    color="orange"
                     >待审核</a-tag
                   >
                   <a-tag v-else-if="reviewStatus(item) === 'SENT'" color="green"
@@ -1367,6 +1530,9 @@ async function copyRecommendation(recommendation: Recommendation) {
                     item.intent_decision.intent_id ?? '未识别意图'
                   }}</span>
                 </div>
+                <small v-if="item.recommendation_id.startsWith('rec_cop_')"
+                  >副驾驶原稿</small
+                >
                 <p class="recommendation-answer">{{ item.answer }}</p>
                 <div
                   v-if="item.answer_sources.length"

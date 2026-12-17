@@ -897,18 +897,30 @@ async function reclaimDispatchOffers() {
   }
 }
 
-async function sendDirectReply(content: string) {
+async function sendDirectReply(
+  content: string,
+  recommendationId: string | null,
+  onSent: () => void,
+) {
   if (!conversation.value || sendingDirectReply.value) return
+  const id = conversation.value.conversation_id
   sendingDirectReply.value = true
   error.value = ''
   try {
     await sendAgentDirectMessage(
-      conversation.value.conversation_id,
+      id,
       content,
       crypto.randomUUID(),
+      recommendationId,
     )
+    onSent()
+    if (conversation.value?.conversation_id !== id) return
     copilotDraft.value = null
-    await refreshMessages()
+    await Promise.all([refreshMessages(), refreshRecommendations()]).catch(
+      () => {
+        error.value = '回复已发送，请刷新查看最新记录'
+      },
+    )
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '发送人工回复失败'
   } finally {
@@ -918,12 +930,27 @@ async function sendDirectReply(content: string) {
 
 async function requestCopilotDraft() {
   if (!conversation.value || copilotLoading.value) return
+  const id = conversation.value.conversation_id
+  const assignmentId =
+    conversationDispatch.value?.current_assignment?.assignment_id
+  if (!assignmentId) return
   copilotLoading.value = true
   error.value = ''
   try {
-    copilotDraft.value = await generateAgentCopilotDraft(
-      conversation.value.conversation_id,
+    const draft = await generateAgentCopilotDraft(id)
+    const current = conversationDispatch.value?.current_assignment
+    if (
+      conversation.value?.conversation_id !== id ||
+      current?.assignment_id !== assignmentId ||
+      current.status !== 'ACTIVE'
     )
+      return
+    copilotDraft.value = draft
+    if (draft.recommendation_id) {
+      await refreshRecommendations().catch(() => {
+        error.value = '建议已生成，请刷新查看采纳记录'
+      })
+    }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '生成参考建议失败'
   } finally {
@@ -1202,7 +1229,11 @@ async function refreshTurn() {
   scheduleTurnPoll()
 }
 
-async function sendMessage(content: string, selection: ModelSelection) {
+async function sendMessage(
+  content: string,
+  selection: ModelSelection,
+  onSent: () => void,
+) {
   if (!conversation.value || sending.value || pendingTurnId.value) return
   if (pendingSubmission.value && pendingSubmission.value.content !== content) {
     error.value = '上一条消息的发送状态尚未确认，请重试原消息。'
@@ -1227,6 +1258,7 @@ async function sendMessage(content: string, selection: ModelSelection) {
       submission,
       submission.key,
     )
+    onSent()
     if (conversation.value?.conversation_id !== conversationId) return
     await refreshMessages()
     turnTokenUsage.value = result.token_usage ?? null

@@ -46,7 +46,7 @@ const emit = defineEmits<{
   start: []
   selectConversation: [conversationId: string]
   refresh: []
-  send: [content: string, selection: ModelSelection]
+  send: [content: string, selection: ModelSelection, onSent: () => void]
   close: []
   renameConversation: [conversationId: string, title: string]
   togglePinned: [conversationId: string, pinned: boolean]
@@ -239,12 +239,34 @@ function toggleDateGroup(groupKey: string): void {
 function isDateGroupCollapsed(groupKey: string): boolean {
   return collapsedDateGroups.value.includes(groupKey)
 }
+
+const allDatesCollapsed = computed(() =>
+  conversationGroups.value.every((group) => isDateGroupCollapsed(group.key)),
+)
+
+/** 一次展开或收起最近咨询中的全部日期分组。 */
+function toggleAllDateGroups() {
+  collapsedDateGroups.value = allDatesCollapsed.value
+    ? []
+    : conversationGroups.value.map((group) => group.key)
+}
 </script>
 
 <template>
   <a-layout class="workspace-layout customer-workspace">
     <a-layout-sider :width="260" class="workspace-sider">
       <a-card title="最近咨询" class="fill-card recent-card" :bordered="false">
+        <template #extra>
+          <a-button
+            v-if="conversationGroups.length"
+            type="text"
+            size="small"
+            :aria-expanded="!allDatesCollapsed"
+            @click="toggleAllDateGroups"
+          >
+            {{ allDatesCollapsed ? '全部展开' : '全部收起' }}
+          </a-button>
+        </template>
         <a-button
           long
           class="new-conversation-button"
@@ -410,7 +432,10 @@ function isDateGroupCollapsed(groupKey: string): boolean {
         :model-options="modelOptions"
         @start="$emit('start')"
         @refresh="$emit('refresh')"
-        @send="(content, selection) => $emit('send', content, selection)"
+        @send="
+          (content, selection, onSent) =>
+            $emit('send', content, selection, onSent)
+        "
         @refresh-turn="$emit('refreshTurn')"
       />
     </a-layout-content>
