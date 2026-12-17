@@ -1,15 +1,18 @@
 <div align="center">
+  <img src="./assets/cs-agent-banner.webp" alt="客户发起咨询，AI 助手提交带有资料引用的回复草稿，人工坐席核对确认" width="100%">
+  <h1>CS Agent</h1>
+  <p><strong>面向真实生产边界的开源多领域智能客服与人工坐席协同框架</strong></p>
+</div>
 
-# CS Agent
+<div align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&amp;logoColor=white" alt="Python"></a>
+  <a href="services/ai_runtime/graph.py"><img src="https://img.shields.io/badge/Orchestration-LangGraph-1C3C3C" alt="LangGraph"></a>
+  <a href="frontend/workbench"><img src="https://img.shields.io/badge/Workbench-Vue_3_+_TypeScript-42B883?logo=vuedotjs&amp;logoColor=white" alt="Vue 3"></a>
+  <a href="compose.yaml"><img src="https://img.shields.io/badge/Deploy-Docker_Compose_One--Line-2496ED?logo=docker&amp;logoColor=white" alt="Docker"></a>
+</div>
 
-**面向真实生产边界的开源多领域智能客服与人工坐席协同框架**
-
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](pyproject.toml)
-[![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph-1C3C3C)](services/ai_runtime/graph.py)
-[![Vue 3](https://img.shields.io/badge/Workbench-Vue_3_+_TypeScript-42B883?logo=vuedotjs&logoColor=white)](frontend/workbench)
-[![Docker](https://img.shields.io/badge/Deploy-Docker_Compose_One--Line-2496ED?logo=docker&logoColor=white)](compose.yaml)
-
+<div align="center">
 **简体中文** | [English](README.en.md)
 
 [核心亮点](#核心亮点) · [演进与路线图](#演进历程与路线图) · [系统架构](#系统架构) · [核心边界](#核心工程边界) · [快速体验](#5-分钟快速体验) · [开发指南](#仓库目录与开发指南) · [生产清单](#安全与生产部署清单)
