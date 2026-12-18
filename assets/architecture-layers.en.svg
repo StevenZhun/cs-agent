@@ -3,42 +3,42 @@
       <title id="architecture-layers-title">CS Agent application layers and cross-cutting controls</title>
       <desc id="architecture-layers-desc">Seven layers connect the customer and agent interfaces to storage. Access control, safety checks, auditing, and recovery apply across layers.</desc>
       <defs>
-      <style>#architecture-layers-root { --paper: #f7f7f8;
+      <style>#architecture-layers-root { --paper: #f5faff;
       --surface: #ffffff;
-      --ink: #182033;
-      --muted: #53627b;
-      --soft: #66758d;
-      --rule: #d6deea;
-      --harness: #c3411d;
-      --harness-tint: #faf0ed;
+      --ink: #153066;
+      --muted: #385475;
+      --soft: #465f80;
+      --rule: #bed9f3;
+      --harness: #e9813c;
+      --harness-tint: #fff6ed;
       --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
       --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace; }
       #architecture-layers-root { color: var(--ink); font-family: var(--font-sans); }
       #architecture-layers-root .diagram-container { width: 100%; overflow-x: auto; }
       #architecture-layers-root .title { font-family: var(--font-sans); font-size: 30px; font-weight: 750; fill: var(--ink); }
-      #architecture-layers-root .subtitle { font-family: var(--font-mono); font-size: 11px; font-weight: 650; fill: #4f5d75; letter-spacing: .14em; }
+      #architecture-layers-root .subtitle { font-family: var(--font-mono); font-size: 11px; font-weight: 650; fill: #3a5d89; letter-spacing: .14em; }
       #architecture-layers-root .layer-name { font-family: var(--font-sans); font-size: 17px; font-weight: 700; fill: #ffffff; }
-      #architecture-layers-root .layer-tech { font-family: var(--font-mono); font-size: 10px; font-weight: 500; fill: #e9efff; }
+      #architecture-layers-root .layer-tech { font-family: var(--font-mono); font-size: 10px; font-weight: 500; fill: #ffffff; }
       #architecture-layers-root .row-title { font-family: var(--font-sans); font-size: 16px; font-weight: 700; fill: var(--ink); }
       #architecture-layers-root .code-path { font-family: var(--font-mono); font-size: 10px; fill: var(--soft); }
       #architecture-layers-root .chip-text { font-family: var(--font-sans); font-size: 10px; font-weight: 500; fill: currentColor; }
       #architecture-layers-root .focal-chip-text { font-family: var(--font-sans); font-size: 10px; font-weight: 500; fill: currentColor; }
-      #architecture-layers-root .h-title { font-family: var(--font-sans); font-size: 18px; font-weight: 700; fill: #9b2f11; }
-      #architecture-layers-root .h-subtitle { font-family: var(--font-sans); font-size: 10px; fill: #b24a2e; }
-      #architecture-layers-root .h-name { font-family: var(--font-sans); font-size: 13px; font-weight: 700; fill: #7f2d18; }
-      #architecture-layers-root .h-note { font-family: var(--font-sans); font-size: 10px; fill: #785e57; }
+      #architecture-layers-root .h-title { font-family: var(--font-sans); font-size: 18px; font-weight: 700; fill: #833207; }
+      #architecture-layers-root .h-subtitle { font-family: var(--font-sans); font-size: 10px; fill: #923c0d; }
+      #architecture-layers-root .h-name { font-family: var(--font-sans); font-size: 13px; font-weight: 700; fill: #85360d; }
+      #architecture-layers-root .h-note { font-family: var(--font-sans); font-size: 10px; fill: #70442c; }
       #architecture-layers-root .diagram-container { overflow-x: visible; }
-      #architecture-layers-root .footer { font-family: var(--font-sans); font-size: 12px; fill: #53627b; }</style>
+      #architecture-layers-root .footer { font-family: var(--font-sans); font-size: 12px; fill: #385475; }</style>
         <linearGradient id="architecture-layers-header-gradient" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stop-color="#2d3142"/>
-          <stop offset="1" stop-color="#4f5d75"/>
+          <stop offset="0" stop-color="#153066"/>
+          <stop offset="1" stop-color="#3a5d89"/>
         </linearGradient>
       </defs>
 
-      <rect width="1280" height="720" fill="#f7f7f8"/>
+      <rect width="1280" height="720" fill="#f5faff"/>
 
       <!-- Connectors are drawn before the layer cards. -->
-      <g fill="#959dac">
+      <g fill="#6a87ab">
         <path d="M568 172 L580 172 L574 181 Z"/>
         <path d="M568 252 L580 252 L574 261 Z"/>
         <path d="M568 332 L580 332 L574 341 Z"/>
@@ -49,177 +49,177 @@
 
       <text class="title" x="36" y="58">Application layers and controls</text>
       <text class="subtitle" x="1244" y="55" text-anchor="end">LAYER STACK · APPLICATION &amp; HARNESS BOUNDARIES</text>
-      <line x1="36" y1="82" x2="1244" y2="82" stroke="#d6deea" stroke-width="1.2"/>
+      <line x1="36" y1="82" x2="1244" y2="82" stroke="#bed9f3" stroke-width="1.2"/>
 
       <!-- Layer 1 -->
-      <rect x="24" y="100" width="140" height="72" rx="8" fill="#4f5d75"/>
+      <rect x="24" y="100" width="140" height="72" rx="8" fill="#2164c7"/>
       <text class="layer-name" x="94" y="130" text-anchor="middle">Interface</text>
       <text class="layer-tech" x="94" y="150" text-anchor="middle">Vue / SSE</text>
-      <rect x="176" y="100" width="820" height="72" rx="8" fill="#f0f2f5" stroke="#c4c9d1"/>
+      <rect x="176" y="100" width="820" height="72" rx="8" fill="#e7f2ff" stroke="#a3ccfc"/>
       <text class="row-title" x="196" y="124">Customer chat and agent workspace</text>
       <text class="code-path" x="976" y="123" text-anchor="end">frontend/workbench/src/*.vue</text>
-      <g color="#3f4a5d">
-        <rect x="196" y="138" width="92" height="22" rx="6" fill="#ffffff" stroke="#c4c9d1"/>
+      <g color="#184b9c">
+        <rect x="196" y="138" width="92" height="22" rx="6" fill="#ffffff" stroke="#a3ccfc"/>
         <text class="chip-text" x="242" y="153" text-anchor="middle">Chat</text>
-        <rect x="296" y="138" width="92" height="22" rx="6" fill="#ffffff" stroke="#c4c9d1"/>
+        <rect x="296" y="138" width="92" height="22" rx="6" fill="#ffffff" stroke="#a3ccfc"/>
         <text class="chip-text" x="342" y="153" text-anchor="middle">Agent review</text>
-        <rect x="396" y="138" width="116" height="22" rx="6" fill="#ffffff" stroke="#c4c9d1"/>
+        <rect x="396" y="138" width="116" height="22" rx="6" fill="#ffffff" stroke="#a3ccfc"/>
         <text class="chip-text" x="454" y="153" text-anchor="middle">Profiles and chats</text>
-        <rect x="520" y="138" width="92" height="22" rx="6" fill="#ffffff" stroke="#c4c9d1"/>
+        <rect x="520" y="138" width="92" height="22" rx="6" fill="#ffffff" stroke="#a3ccfc"/>
         <text class="chip-text" x="566" y="153" text-anchor="middle">Live updates</text>
-        <rect x="620" y="138" width="112" height="22" rx="6" fill="#ffffff" stroke="#c4c9d1"/>
+        <rect x="620" y="138" width="112" height="22" rx="6" fill="#ffffff" stroke="#a3ccfc"/>
         <text class="chip-text" x="676" y="153" text-anchor="middle">Model picker</text>
       </g>
 
       <!-- Layer 2 -->
-      <rect x="24" y="180" width="140" height="72" rx="8" fill="#2e5aa8"/>
+      <rect x="24" y="180" width="140" height="72" rx="8" fill="#076fa4"/>
       <text class="layer-name" x="94" y="210" text-anchor="middle">API</text>
       <text class="layer-tech" x="94" y="230" text-anchor="middle">Nginx / BFF</text>
-      <rect x="176" y="180" width="820" height="72" rx="8" fill="#eef3fb" stroke="#abc0e2"/>
+      <rect x="176" y="180" width="820" height="72" rx="8" fill="#e4f6ff" stroke="#91d3f5"/>
       <text class="row-title" x="196" y="204">Authentication, dispatch, messages and recovery</text>
       <text class="code-path" x="976" y="203" text-anchor="end">services/bff/ · infra/docker/</text>
-      <g color="#264b86">
-        <rect x="196" y="218" width="90" height="22" rx="6" fill="#ffffff" stroke="#abc0e2"/>
+      <g color="#075478">
+        <rect x="196" y="218" width="90" height="22" rx="6" fill="#ffffff" stroke="#91d3f5"/>
         <text class="chip-text" x="241" y="233" text-anchor="middle">JWT / RBAC</text>
-        <rect x="294" y="218" width="102" height="22" rx="6" fill="#ffffff" stroke="#abc0e2"/>
+        <rect x="294" y="218" width="102" height="22" rx="6" fill="#ffffff" stroke="#91d3f5"/>
         <text class="chip-text" x="345" y="233" text-anchor="middle">Object access</text>
-        <rect x="404" y="218" width="92" height="22" rx="6" fill="#ffffff" stroke="#abc0e2"/>
+        <rect x="404" y="218" width="92" height="22" rx="6" fill="#ffffff" stroke="#91d3f5"/>
         <text class="chip-text" x="450" y="233" text-anchor="middle">Idempotency</text>
-        <rect x="504" y="218" width="92" height="22" rx="6" fill="#ffffff" stroke="#abc0e2"/>
+        <rect x="504" y="218" width="92" height="22" rx="6" fill="#ffffff" stroke="#91d3f5"/>
         <text class="chip-text" x="550" y="233" text-anchor="middle">Persistence</text>
-        <rect x="604" y="218" width="112" height="22" rx="6" fill="#ffffff" stroke="#abc0e2"/>
+        <rect x="604" y="218" width="112" height="22" rx="6" fill="#ffffff" stroke="#91d3f5"/>
         <text class="chip-text" x="660" y="233" text-anchor="middle">Handoff and SSE</text>
       </g>
 
       <!-- Layer 3: focal -->
-      <rect x="24" y="260" width="140" height="72" rx="8" fill="#bf4520"/>
+      <rect x="24" y="260" width="140" height="72" rx="8" fill="#153066"/>
       <text class="layer-name" x="94" y="290" text-anchor="middle">Orchestration</text>
       <text class="layer-tech" x="94" y="310" text-anchor="middle">LangGraph</text>
-      <rect x="176" y="260" width="820" height="72" rx="8" fill="#f8ece8" stroke="#dfb3a4" stroke-width="1.2"/>
+      <rect x="176" y="260" width="820" height="72" rx="8" fill="#dceaff" stroke="#8fb6ed" stroke-width="1.2"/>
       <text class="row-title" x="196" y="284">Context, routing, clarification and Copilot</text>
       <text class="code-path" x="976" y="283" text-anchor="end">services/ai_runtime/graph.py · services/ai_runtime/intent/</text>
-      <g color="#943519">
-        <rect x="196" y="298" width="92" height="22" rx="6" fill="#ffffff" stroke="#dfb3a4"/>
+      <g color="#153066">
+        <rect x="196" y="298" width="92" height="22" rx="6" fill="#ffffff" stroke="#8fb6ed"/>
         <text class="focal-chip-text" x="242" y="313" text-anchor="middle">Graph State</text>
-        <rect x="296" y="298" width="98" height="22" rx="6" fill="#ffffff" stroke="#dfb3a4"/>
+        <rect x="296" y="298" width="98" height="22" rx="6" fill="#ffffff" stroke="#8fb6ed"/>
         <text class="focal-chip-text" x="345" y="313" text-anchor="middle">Query rewrite</text>
-        <rect x="402" y="298" width="102" height="22" rx="6" fill="#ffffff" stroke="#dfb3a4"/>
+        <rect x="402" y="298" width="102" height="22" rx="6" fill="#ffffff" stroke="#8fb6ed"/>
         <text class="focal-chip-text" x="453" y="313" text-anchor="middle">Intent routing</text>
-        <rect x="512" y="298" width="102" height="22" rx="6" fill="#ffffff" stroke="#dfb3a4"/>
+        <rect x="512" y="298" width="102" height="22" rx="6" fill="#ffffff" stroke="#8fb6ed"/>
         <text class="focal-chip-text" x="563" y="313" text-anchor="middle">Resume</text>
-        <rect x="622" y="298" width="114" height="22" rx="6" fill="#ffffff" stroke="#dfb3a4"/>
+        <rect x="622" y="298" width="114" height="22" rx="6" fill="#ffffff" stroke="#8fb6ed"/>
         <text class="focal-chip-text" x="679" y="313" text-anchor="middle">Output schema</text>
       </g>
 
       <!-- Layer 4 -->
-      <rect x="24" y="340" width="140" height="72" rx="8" fill="#536f5a"/>
+      <rect x="24" y="340" width="140" height="72" rx="8" fill="#067460"/>
       <text class="layer-name" x="94" y="370" text-anchor="middle">Workflows</text>
       <text class="layer-tech" x="94" y="390" text-anchor="middle">FAQ / SOP / RAG</text>
-      <rect x="176" y="340" width="820" height="72" rx="8" fill="#eff5f0" stroke="#b6c7b8"/>
+      <rect x="176" y="340" width="820" height="72" rx="8" fill="#def9f0" stroke="#7cdcc3"/>
       <text class="row-title" x="196" y="364">FAQ, tools and approval steps</text>
       <text class="code-path" x="976" y="363" text-anchor="end">services/ai_runtime/sop/ · services/customer_data/</text>
-      <g color="#405a47">
-        <rect x="196" y="378" width="92" height="22" rx="6" fill="#ffffff" stroke="#b6c7b8"/>
+      <g color="#075848">
+        <rect x="196" y="378" width="92" height="22" rx="6" fill="#ffffff" stroke="#7cdcc3"/>
         <text class="chip-text" x="242" y="393" text-anchor="middle">FAQ lookup</text>
-        <rect x="296" y="378" width="104" height="22" rx="6" fill="#ffffff" stroke="#b6c7b8"/>
+        <rect x="296" y="378" width="104" height="22" rx="6" fill="#ffffff" stroke="#7cdcc3"/>
         <text class="chip-text" x="348" y="393" text-anchor="middle">Slot filling</text>
-        <rect x="408" y="378" width="120" height="22" rx="6" fill="#ffffff" stroke="#b6c7b8"/>
+        <rect x="408" y="378" width="120" height="22" rx="6" fill="#ffffff" stroke="#7cdcc3"/>
         <text class="chip-text" x="468" y="393" text-anchor="middle">Data lookup</text>
-        <rect x="536" y="378" width="116" height="22" rx="6" fill="#ffffff" stroke="#b6c7b8"/>
+        <rect x="536" y="378" width="116" height="22" rx="6" fill="#ffffff" stroke="#7cdcc3"/>
         <text class="chip-text" x="594" y="393" text-anchor="middle">RAG drafts</text>
-        <rect x="660" y="378" width="116" height="22" rx="6" fill="#ffffff" stroke="#b6c7b8"/>
+        <rect x="660" y="378" width="116" height="22" rx="6" fill="#ffffff" stroke="#7cdcc3"/>
         <text class="chip-text" x="718" y="393" text-anchor="middle">Agent review</text>
       </g>
 
       <!-- Layer 5 -->
-      <rect x="24" y="420" width="140" height="72" rx="8" fill="#596f8c"/>
+      <rect x="24" y="420" width="140" height="72" rx="8" fill="#096f81"/>
       <text class="layer-name" x="94" y="450" text-anchor="middle">Retrieval</text>
       <text class="layer-tech" x="94" y="470" text-anchor="middle">Content / Retrieval</text>
-      <rect x="176" y="420" width="820" height="72" rx="8" fill="#f0f3f7" stroke="#bbc6d3"/>
+      <rect x="176" y="420" width="820" height="72" rx="8" fill="#ddf7fa" stroke="#88d9e4"/>
       <text class="row-title" x="196" y="444">Content publication and hybrid search</text>
       <text class="code-path" x="976" y="443" text-anchor="end">services/content/ · ai_runtime/retrieval/</text>
-      <g color="#425773">
-        <rect x="196" y="458" width="98" height="22" rx="6" fill="#ffffff" stroke="#bbc6d3"/>
+      <g color="#085964">
+        <rect x="196" y="458" width="98" height="22" rx="6" fill="#ffffff" stroke="#88d9e4"/>
         <text class="chip-text" x="245" y="473" text-anchor="middle">Publishing</text>
-        <rect x="302" y="458" width="110" height="22" rx="6" fill="#ffffff" stroke="#bbc6d3"/>
+        <rect x="302" y="458" width="110" height="22" rx="6" fill="#ffffff" stroke="#88d9e4"/>
         <text class="chip-text" x="357" y="473" text-anchor="middle">Exact match</text>
-        <rect x="420" y="458" width="110" height="22" rx="6" fill="#ffffff" stroke="#bbc6d3"/>
+        <rect x="420" y="458" width="110" height="22" rx="6" fill="#ffffff" stroke="#88d9e4"/>
         <text class="chip-text" x="475" y="473" text-anchor="middle">Vector search</text>
-        <rect x="538" y="458" width="128" height="22" rx="6" fill="#ffffff" stroke="#bbc6d3"/>
+        <rect x="538" y="458" width="128" height="22" rx="6" fill="#ffffff" stroke="#88d9e4"/>
         <text class="chip-text" x="602" y="473" text-anchor="middle">Dense + BM25</text>
-        <rect x="674" y="458" width="104" height="22" rx="6" fill="#ffffff" stroke="#bbc6d3"/>
+        <rect x="674" y="458" width="104" height="22" rx="6" fill="#ffffff" stroke="#88d9e4"/>
         <text class="chip-text" x="726" y="473" text-anchor="middle">Fusion and rerank</text>
       </g>
 
       <!-- Layer 6 -->
-      <rect x="24" y="500" width="140" height="72" rx="8" fill="#94543f"/>
+      <rect x="24" y="500" width="140" height="72" rx="8" fill="#505daf"/>
       <text class="layer-name" x="94" y="530" text-anchor="middle">Models</text>
       <text class="layer-tech" x="94" y="550" text-anchor="middle">Provider</text>
-      <rect x="176" y="500" width="820" height="72" rx="8" fill="#f7efec" stroke="#d4b7ad"/>
+      <rect x="176" y="500" width="820" height="72" rx="8" fill="#eef0ff" stroke="#b8c3f5"/>
       <text class="row-title" x="196" y="524">Model calls and shadow comparisons</text>
       <text class="code-path" x="976" y="523" text-anchor="end">model_request.py · decision/jev.py · prompts/</text>
-      <g color="#763e2e">
-        <rect x="196" y="538" width="102" height="22" rx="6" fill="#ffffff" stroke="#d4b7ad"/>
+      <g color="#3b478e">
+        <rect x="196" y="538" width="102" height="22" rx="6" fill="#ffffff" stroke="#b8c3f5"/>
         <text class="chip-text" x="247" y="553" text-anchor="middle">Primary LLM</text>
-        <rect x="306" y="538" width="116" height="22" rx="6" fill="#ffffff" stroke="#d4b7ad"/>
+        <rect x="306" y="538" width="116" height="22" rx="6" fill="#ffffff" stroke="#b8c3f5"/>
         <text class="chip-text" x="364" y="553" text-anchor="middle">Qwen Embedding</text>
-        <rect x="430" y="538" width="126" height="22" rx="6" fill="#ffffff" stroke="#d4b7ad"/>
+        <rect x="430" y="538" width="126" height="22" rx="6" fill="#ffffff" stroke="#b8c3f5"/>
         <text class="chip-text" x="493" y="553" text-anchor="middle">Cloud reranker</text>
-        <rect x="564" y="538" width="122" height="22" rx="6" fill="#ffffff" stroke="#d4b7ad"/>
+        <rect x="564" y="538" width="122" height="22" rx="6" fill="#ffffff" stroke="#b8c3f5"/>
         <text class="chip-text" x="625" y="553" text-anchor="middle">Jev shadow</text>
       </g>
 
       <!-- Layer 7 -->
-      <rect x="24" y="580" width="140" height="72" rx="8" fill="#2d3142"/>
+      <rect x="24" y="580" width="140" height="72" rx="8" fill="#344f76"/>
       <text class="layer-name" x="94" y="610" text-anchor="middle">Storage</text>
       <text class="layer-tech" x="94" y="630" text-anchor="middle">State / Storage</text>
-      <rect x="176" y="580" width="820" height="72" rx="8" fill="#f0f0f2" stroke="#bfc0c7"/>
+      <rect x="176" y="580" width="820" height="72" rx="8" fill="#eaf1fa" stroke="#b3c9e1"/>
       <text class="row-title" x="196" y="604">Records, versions, indexes and checkpoints</text>
       <text class="code-path" x="976" y="603" text-anchor="end">infra/db/migrations/ · ai_runtime/persistence/</text>
-      <g color="#2d3142">
-        <rect x="196" y="618" width="112" height="22" rx="6" fill="#ffffff" stroke="#bfc0c7"/>
+      <g color="#153066">
+        <rect x="196" y="618" width="112" height="22" rx="6" fill="#ffffff" stroke="#b3c9e1"/>
         <text class="chip-text" x="252" y="633" text-anchor="middle">PostgreSQL</text>
-        <rect x="316" y="618" width="92" height="22" rx="6" fill="#ffffff" stroke="#bfc0c7"/>
+        <rect x="316" y="618" width="92" height="22" rx="6" fill="#ffffff" stroke="#b3c9e1"/>
         <text class="chip-text" x="362" y="633" text-anchor="middle">Redis</text>
-        <rect x="416" y="618" width="92" height="22" rx="6" fill="#ffffff" stroke="#bfc0c7"/>
+        <rect x="416" y="618" width="92" height="22" rx="6" fill="#ffffff" stroke="#b3c9e1"/>
         <text class="chip-text" x="462" y="633" text-anchor="middle">Milvus</text>
-        <rect x="516" y="618" width="132" height="22" rx="6" fill="#ffffff" stroke="#bfc0c7"/>
+        <rect x="516" y="618" width="132" height="22" rx="6" fill="#ffffff" stroke="#b3c9e1"/>
         <text class="chip-text" x="582" y="633" text-anchor="middle">LangGraph Checkpoint</text>
-        <rect x="656" y="618" width="122" height="22" rx="6" fill="#ffffff" stroke="#bfc0c7"/>
+        <rect x="656" y="618" width="122" height="22" rx="6" fill="#ffffff" stroke="#b3c9e1"/>
         <text class="chip-text" x="717" y="633" text-anchor="middle">Artifact links</text>
       </g>
 
       <!-- Cross-cutting harness -->
-      <rect x="1012" y="100" width="244" height="552" rx="8" fill="#faf0ed" stroke="#d99a87" stroke-width="1.2"/>
-      <rect x="1012" y="100" width="244" height="56" rx="8" fill="#fff8f5" stroke="#c3411d" stroke-width="1.2"/>
-      <path d="M1012 148 H1256 V156 H1012 Z" fill="#fff8f5"/>
+      <rect x="1012" y="100" width="244" height="552" rx="8" fill="#fff6ed" stroke="#f5b47f" stroke-width="1.2"/>
+      <rect x="1012" y="100" width="244" height="56" rx="8" fill="#ffe4c8" stroke="#e9813c" stroke-width="1.2"/>
+      <path d="M1012 148 H1256 V156 H1012 Z" fill="#ffe4c8"/>
       <text class="h-title" x="1134" y="126" text-anchor="middle">Harness</text>
       <text class="h-subtitle" x="1134" y="144" text-anchor="middle">Controls across all layers</text>
 
       <g>
         <text class="h-name" x="1036" y="184">Identity and access</text>
         <text class="h-note" x="1036" y="202">JWT, roles, sessions and object access</text>
-        <line x1="1036" y1="218" x2="1232" y2="218" stroke="#e7c4ba"/>
+        <line x1="1036" y1="218" x2="1232" y2="218" stroke="#f4cfad"/>
 
         <text class="h-name" x="1036" y="244">Response safety</text>
         <text class="h-note" x="1036" y="262">Risk, evidence and delivery checks</text>
-        <line x1="1036" y1="278" x2="1232" y2="278" stroke="#e7c4ba"/>
+        <line x1="1036" y1="278" x2="1232" y2="278" stroke="#f4cfad"/>
 
         <text class="h-name" x="1036" y="304">Concurrency controls</text>
         <text class="h-note" x="1036" y="322">Prevent duplicate actions and replies</text>
-        <line x1="1036" y1="338" x2="1232" y2="338" stroke="#e7c4ba"/>
+        <line x1="1036" y1="338" x2="1232" y2="338" stroke="#f4cfad"/>
 
         <text class="h-name" x="1036" y="364">Timeouts and fallbacks</text>
         <text class="h-note" x="1036" y="382">Stop safely if a dependency fails</text>
-        <line x1="1036" y1="398" x2="1232" y2="398" stroke="#e7c4ba"/>
+        <line x1="1036" y1="398" x2="1232" y2="398" stroke="#f4cfad"/>
 
         <text class="h-name" x="1036" y="424">Tracing and audits</text>
         <text class="h-note" x="1036" y="442">Routes, timing, evidence and actors</text>
-        <line x1="1036" y1="458" x2="1232" y2="458" stroke="#e7c4ba"/>
+        <line x1="1036" y1="458" x2="1232" y2="458" stroke="#f4cfad"/>
 
         <text class="h-name" x="1036" y="484">Release and rollback</text>
         <text class="h-note" x="1036" y="502">Verify candidates and track versions</text>
-        <line x1="1036" y1="518" x2="1232" y2="518" stroke="#e7c4ba"/>
+        <line x1="1036" y1="518" x2="1232" y2="518" stroke="#f4cfad"/>
 
         <text class="h-name" x="1036" y="544">Health and recovery</text>
         <text class="h-note" x="1036" y="562">Runs, checkpoints, SSE and readiness</text>
